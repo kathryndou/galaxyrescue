@@ -1,0 +1,60 @@
+﻿<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Galaxy Rescue</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#030614;color:white;font:16px system-ui;overflow:hidden}
+canvas{width:100vw;height:100dvh;display:block}
+main{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;padding:5vw 8vw;background:linear-gradient(90deg,#030619ed,transparent 80%);overflow:auto}
+[hidden]{display:none}h1{font:italic 1000 min(9vw,14vh)/.83 Arial;letter-spacing:-.065em;margin:3vh 0;text-shadow:0 6px #253975}
+em{color:#67faff}b,small,button{font:bold 13px monospace;letter-spacing:2px;text-transform:uppercase}
+b{color:#71faff}p{line-height:1.6;color:#dae4ff;margin:1vh 0 3vh;max-width:510px}
+button{cursor:pointer;padding:14px 19px;background:#111934;border:1px solid #556399;color:white;border-radius:6px;margin:4px 5px 4px 0}
+button:hover,button.active{border-color:#75ffff;color:#75ffff;background:#133557}
+#go{background:#70faff;color:#041733;padding:18px 35px;border:0;margin-top:2vh}
+#go:hover{background:white}small{font-size:11px;color:#aab9dc;display:block;margin:2vh 0 6px}
+#pause{position:absolute;right:12px;top:10px;padding:9px}
+@media(max-height:520px){main{justify-content:flex-start;padding:14px}p,small{margin:5px}button{padding:8px}}
+main{justify-content:safe center}
+#map{position:absolute;right:70px;top:10px;padding:9px}
+dialog{background:#070e24;color:white;border:1px solid #46618b;border-radius:14px;width:min(930px,92vw);padding:20px}
+dialog::backdrop{background:#010519ce}
+#close{float:right;padding:8px}
+#grid{clear:both;display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));max-height:44vh;overflow:auto;margin:14px 0}
+#grid button{text-align:left;font-size:12px;letter-spacing:1px;padding:12px}
+#grid small{margin:6px 0 0}
+#grid .active{background:#164762}
+#stages button{padding:10px 12px}
+button:disabled{opacity:.35;cursor:default}
+#note{font-size:13px;max-width:none;margin:8px 0}
+@media(max-width:680px){#map,#pause{top:54px}}
+main:has(.animals){padding:3vh 5vw}
+main:has(.animals) h1{font-size:min(6vw,8vh);margin:2vh 0}
+main:has(.animals) p{max-width:800px;margin:0 0 2vh}
+.animals{width:min(1020px,90vw)}
+#roster{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(156px,42vw),1fr));height:clamp(175px,42vh,510px);overflow-y:auto;align-content:start;margin:8px 0;scrollbar-color:#55cadb #131934}
+#roster button{margin:3px;padding:9px 3px;letter-spacing:1px;font-size:12px}
+#pilots button{padding:9px;letter-spacing:1px}
+.animals input,.animals select{padding:10px;border:1px solid #556399;border-radius:6px;background:#101833;color:white;margin:4px 0;max-width:100%}
+.animals button:hover{background:#153f55}
+.animals span{display:block;font:clamp(18px,4vh,36px) "Segoe UI Emoji",sans-serif}
+.animals small{font:12px system-ui;letter-spacing:0;text-transform:none;margin:3px 0}
+.animals button.active{box-shadow:inset 0 0 0 2px #75ffff}
+</style>
+<canvas></canvas><button id="pause" hidden>Ⅱ</button>
+<button id="map" hidden>Map [G]</button>
+<dialog aria-label="Galaxy map">
+<button id="close">Back / Esc</button><b>Galaxy map</b>
+<p id="note"></p>
+<div id="grid"></div>
+<b id="destination"></b><small>Select a stage to launch</small><div id="stages"></div>
+</dialog>
+<main>
+<b id="tag"></b><h1></h1><p id="info"></p>
+<section></section>
+<button onclick="openMap()">Galaxy map [G]</button><button id="go"></button>
+</main>
+<script src="game.js"></script></html>
+
+
+
