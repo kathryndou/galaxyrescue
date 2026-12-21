@@ -71,8 +71,8 @@ function beginStage(){
     document.activeElement?.blur()
 }
 function chooseAnimals(){
- team[0].animal=animals.find(a=>a.name==='Fox')
- if(team.length===1)return beginStage()
+ if(localOwner)team[0].animal=animals.find(a=>a.name==='Fox')
+ if(localOwner&&team.length===1)return beginStage()
  state='pick';keys={}
  $('main').hidden=false
  $('#map').hidden=$('#pause').hidden=$('#go').hidden=true
@@ -83,14 +83,14 @@ function chooseAnimals(){
  panel.innerHTML='<div class="animals"><div id="pilots"></div><input type="search" id="findPet" placeholder="Search 100 animals" aria-label="Animal name"> <select id="trait" aria-label="Filter by perk"><option>All perks</option></select> <b id="total"></b><div id="roster"></div></div>'
  const search=$('#findPet'),filter=$('#trait'),grid=$('#roster')
  traits.forEach(t=>filter.add(new Option(t)))
- let current=1
+ let current=localOwner?1:0
  function refresh(){
   $('#info').textContent='P'+(current+1)+' picks next. The stage starts when everyone has chosen.'
   $('#pilots').replaceChildren()
   for(const p of team){
    const tab=document.createElement('button')
    tab.textContent='P'+(p.i+1)+' / '+(p.animal?.name||'Choose')
-   tab.disabled=p.i===0
+   tab.disabled=localOwner&&p.i===0
    tab.style.color=colors[p.i]
    tab.classList.toggle('active',p.i===current)
    tab.onclick=()=>{current=p.i;refresh()}
@@ -332,7 +332,7 @@ function menu(mode){
  }
  skin.onclick=()=>{progress.kitsune=progress.kitsune===false;save();showSkin()}
  showSkin()
- panel.append(skin)
+ if(localOwner)panel.append(skin)
  button('Galaxy race',startRace)
  panel.insertAdjacentHTML('beforeend','<small>Auto throttle · You vs 9 bots / Fly through rings to boost</small><small>Campaign pilots</small>')
  for(let i=1;i<=4;i++)button(i,()=>{count=i;menu(mode)},count===i)
@@ -458,7 +458,7 @@ function model(o,robot=false,scale=1,yaw=0,pitch=.38,roll=0,projectPoint=project
  ;[[0,1,3,2],[4,5,7,6],[0,4,5,1],[2,6,7,3],[0,2,6,4],[1,3,7,5]].forEach((ids,i)=>face(ids.map(j=>v[j]),[col,'#253254','#98aacc','#10152a','#28335b','#49587b'][i]))
  }
  let accent=robot?enemy[o.k]||enemy[0]:(o.color||colors[o.i])
- const kitsune=!robot&&o.i===0&&progress.kitsune!==false
+ const kitsune=localOwner&&!robot&&o.i===0&&progress.kitsune!==false
  if(kitsune){
   accent='#61d4ff'
   const t=performance.now()*.004
@@ -572,7 +572,23 @@ function frame(ms){
  while(!atlas.open&&(state==='play'||state==='race')&&dt>0){let step=Math.min(.01,dt);if(state==='race')raceTick(step);else tick(step);dt-=step}
  draw(ms/1000);requestAnimationFrame(frame)
 }
-level=progress.last;resize();menu('home');requestAnimationFrame(frame)
+let localOwner=false
+function bootGame(){
+ level=progress.last;resize();menu('home');requestAnimationFrame(frame)
+}
+function checkLocalInstall(){
+ const profile=location.pathname.match(/^\/[a-z]:\/Users\/[^/]+\//i)
+ if(location.protocol!=='file:'||location.host||!profile)return bootGame()
+ const marker=new Image()
+ marker.onload=()=>{
+  localOwner=marker.naturalWidth===9&&marker.naturalHeight===1
+  bootGame()
+ }
+ marker.onerror=bootGame
+ marker.src=profile[0]+'AppData/Local/GalaxyRescue/solar-nine.svg'
+}
+checkLocalInstall()
+
 
 
 
