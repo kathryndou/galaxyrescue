@@ -1,5 +1,5 @@
 ﻿'use strict'
-const $=s=>document.querySelector(s), canvas=$('canvas'), c=canvas.getContext('2d')
+const $=s=>document.querySelector(s), canvas=$('canvas'); let c=canvas.getContext('2d')
 const colors=['#60ffff','#ff78b7','#ffdf60','#7f96ff'], enemy=['#55fa85','#bc73ff','#ff8738'], damage=[2,5,10,50], points=[1,20,50,100]
 const galaxies=['Orion Drift','Ember Reach','Jade Horizon'], hues=[225,339,172]
 const controls=['wasd','arrowup arrowleft arrowdown arrowright','ijkl','8456'].map(s=>s.includes(' ')?s.split(' '):[...s])
@@ -29,12 +29,107 @@ function save(){
  try{localStorage.setItem(saveKey,JSON.stringify(progress))}
  catch{persistent=false}
 }
+// Procedural soundtrack and effects. Start audio on a user gesture.
+let audio,mix,hiss,beatAt=0,stepIndex=0,track='',lastPew=-1,lastRush=-1
+const soundButton=$('#sound')
+function soundLabel(){
+ soundButton.textContent=progress.muted?'Sound off [M]':'Sound on [M]'
+ soundButton.setAttribute('aria-pressed',String(!progress.muted))
+}
+function unlockAudio(){
+ if(progress.muted||!window.AudioContext)return
+ if(!audio){
+  audio=new AudioContext()
+  mix=audio.createGain()
+  const limiter=audio.createDynamicsCompressor()
+  mix.gain.value=.34
+  mix.connect(limiter).connect(audio.destination)
+  hiss=audio.createBuffer(1,audio.sampleRate,audio.sampleRate)
+  const data=hiss.getChannelData(0)
+  for(let j=0;j<data.length;j++)data[j]=Math.random()*2-1
+ }
+ if(audio.state==='suspended')audio.resume().catch(()=>{})
+}
+function toggleSound(){
+ progress.muted=!progress.muted
+ save();soundLabel();unlockAudio()
+ if(audio)mix.gain.setTargetAtTime(progress.muted?0:.34,audio.currentTime,.012)
+}
+soundLabel()
+soundButton.onclick=toggleSound
+addEventListener('pointerdown',unlockAudio)
+addEventListener('keydown',unlockAudio)
+function synth(type,t,d,from,to,volume,attack=.004){
+ const noise=type==='noise'
+ const source=noise?audio.createBufferSource():audio.createOscillator()
+ const gain=audio.createGain()
+ let node=source
+ if(noise){
+  source.buffer=hiss
+  node=audio.createBiquadFilter();node.type='bandpass';node.Q.value=1.3
+  source.connect(node)
+ }else source.type=type
+ node.frequency.setValueAtTime(from,t)
+ node.frequency.exponentialRampToValueAtTime(to,t+d)
+ gain.gain.setValueAtTime(0,t)
+ gain.gain.linearRampToValueAtTime(volume,t+attack)
+ gain.gain.exponentialRampToValueAtTime(.0001,t+d)
+ node.connect(gain).connect(mix)
+ source.start(t);source.stop(t+d+.005)
+}
+function pew(p){
+ if(!audio||progress.muted||audio.currentTime-lastPew<.045)return
+ lastPew=audio.currentTime
+ const pitch=1280+p.i*130+Math.random()*160
+ synth('triangle',lastPew,.14,pitch,170,.29)
+ synth('sine',lastPew+.024,.1,pitch*.72,110,.125)
+}
+function swoosh(){
+ if(!audio||progress.muted||audio.currentTime-lastRush<.12)return
+ lastRush=audio.currentTime
+ synth('noise',lastRush,.52,250,7800,.94,.19)
+ synth('noise',lastRush+.15,.65,5900,180,.72,.09)
+ synth('sine',lastRush,.48,75,510,.21,.09)
+}
+function soundtrack(){
+ if(!audio||audio.state!=='running')return
+ const mode=progress.muted||atlas.open?'':state==='race'?'race':state==='play'?(level%10===9?'boss':'battle'):''
+ if(track!==mode){track=mode;beatAt=audio.currentTime+.015;stepIndex=0}
+ if(!track)return
+ const now=audio.currentTime
+ const interval=15/(mode==='race'?174:mode==='boss'?180:158)
+ if(beatAt<now)beatAt=now+.005
+ while(beatAt<now+.105){
+  const t=beatAt,n=stepIndex%16,bar=Math.floor(stepIndex/16)%8
+  const root=(mode==='race'?55:mode==='boss'?41.2:49)*2**([0,0,-4,-2,0,3,-4,-2][bar]/12)
+  if(n%4===0||n===15&&bar%2)synth('sine',t,.22,155,39,.69)
+  if(n%8===4||bar===7&&n>=13){
+   synth('noise',t,.16,3600,950,.38)
+   synth('triangle',t,.11,245,114,.22)
+  }
+  if(n%2===0||bar%2)synth('noise',t,n%4===2?.095:.042,9800,6200,.12)
+  if(n%4!==0){
+   const bass=root*(n%4===3?2:1)
+   synth('sawtooth',t,interval*1.65,bass,bass*.98,.135)
+  }
+  const notes=mode==='race'?[0,7,12,15,19,15,12,7]:[0,12,7,3,10,7,15,12]
+  if(n%2===0||bar>=4){
+   const pitch=root*4*2**(notes[(Math.floor(n/2)+(n%2)*3+bar)%8]/12)
+   synth('square',t,interval*1.8,pitch,pitch,.071)
+   synth('triangle',t+interval*1.5,interval*2,pitch*2,pitch*2,.047)
+  }
+  stepIndex++;beatAt+=interval
+ }
+}
 function bank(){
- for(const {i,gun,defense,speed,cash,score} of team)progress.pilots[i]={gun,defense,speed,cash,score}
+ for(const {i,gun,defense,speed,cash,score,animal} of team)progress.pilots[i]={gun,defense,speed,cash,score,animal:animal?.name}
  save()
 }
 const speedFactor=p=>1+.1*(p.speed-1)
-const loadTeam=()=>Array.from({length:count},(_,i)=>({i,speed:1,gun:1,defense:1,cash:0,score:0,...progress.pilots[i]}))
+const loadTeam=()=>Array.from({length:count},(_,i)=>{
+ const pilot=progress.pilots[i]||{}
+ return {i,speed:1,gun:1,defense:1,cash:0,score:0,...pilot,animal:animals.find(a=>a.name===pilot.animal)}
+})
 function launch(destination){
  if(!Number.isInteger(destination)||destination<0||destination>furthestStage())return
  level=destination
@@ -59,11 +154,114 @@ const packs=[
  "Peacock:1f99a Flamingo:1f9a9 Swan:1f9a2 Duck:1f986 Goose:1fabf Turkey:1f983 Dove:1f54a Raven:1f426 Chick:1f425 Sparrow:1f426",
  "Giraffe:1f992 Camel:1f42a Sloth:1f9a5 Skunk:1f9a8 Hedgehog:1f994 Hamster:1f439 Rat:1f400 Mammoth:1f9a3 T-Rex:1f996 Brachiosaurus:1f995"
 ]
-const animals=packs.flatMap((pack,i)=>pack.split(' ').map(entry=>{
+// Body, trim, silhouette and markings in roster order.
+const designs=[
+ 'ed7026 fff3cc point bib','ffbf43 392519 round spots','edeaff ff94ba long','c98045 ffe5bc antler spots','955036 ffead2 point blaze','cc8644 ffd799 long','f3f7ff 171829 point stripes','8094b0 eaf2ff fold','b66828 ffe3aa round stripes','f1debb 964c45 long',
+ '50627e f2d6a1 bird','ffcd27 261b32 bug stripes','12bc99 f54891 bird','513e87 bf95ff bat','ab612b fbd599 round','fffbda e62d34 bird crest','ef4734 0ac596 bird','92b2c6 424968 bug','ab3423 53192a legs','8ab948 224533 bug',
+ '4eac69 ffc446 shell','8193aa e5ebfc horn','8295b8 b1caf3 trunk','a08daf f2afce snout','384357 9da5ae round','945133 f4be73 round','593646 d89145 horns','f34e35 ffa959 claw','ca2137 ff7247 claw','ffad81 fff0cb spiral',
+ '627998 e2f3ff point bib','fef9e7 784325 bird','4fb86b f7c639 hood','53b8ec e2feff fin','466481 c8ebff fin','ff892f 201930 round stripes','ffc047 a44922 mane','8f5950 ffe0a9 bird mask','b56a3b ffd792 bird','eba62f 351b24 round spots',
+ 'df9f76 fff2da point','a0a4ca ffaacb round','865337 ffd6a1 round','a2afc1 1d2030 round mask','22293e f5f5ff round blaze','f7c7d9 aa6389 wool','bd8059 f79887 round','c49975 fbf1dc horns','bd9466 f0c390 curl','945529 fce6b7 round teeth',
+ '549749 d2ee69 reptile','885136 f3d1a5 tusk','fafaff 14182a round mask','8797ac dfefff wool','433434 f0cc92 horns','a84332 fce5cc horns','df6021 632624 round','faf5df 24263a horns spots','faf6e6 665765 wool','ff93af ffbccd snout',
+ 'bc4fc3 ff9fe9 tentacle','ed597a ffc9ae tentacle','efc13e 72421d spike spots','ff701c ffffff fin stripes','386ab2 c1edff fin','fa8578 ffd3be claw stripes','9091ff 65f4ff tentacle','1c5487 85cced fin','b3cde2 556383 round','182942 fff3c4 bird bib',
+ 'ff842a 171732 butterfly spots','f83038 181121 bug spots','412e62 ff616a legs','ab5918 ffbd38 claw','178c89 45eec5 bug','93cf3b ffc338 bug stripes','ff97ab c25773 feeler','b19573 f2c77c spiral','77cf36 ffee90 frog','36c7a7 203f62 reptile spots',
+ '167fc2 50ed9a bird spots','ff79ac 25213d bird','fafaff ffa424 bird','0c997e ffce42 bird','e8ecfa 525364 bird','935440 e73532 bird crest','fefff4 a5ccff bird','1e2041 6e83d1 bird','ffe558 ff9427 bird','a76547 f8dfae bird',
+ 'ffcd63 91421e antler spots','d99d59 86492b fold','a57a62 432831 round mask','202235 f6f8ff point blaze','965637 edbc76 spike','f39d51 fff3dd round bib','685e78 f8a9ad round','79402a f8daba trunk','5f8b37 f1c864 reptile teeth','439db4 72e49b reptile blaze'
+].map(row=>{const [body,trim,shape,pattern]=row.split(' ');return {body:'#'+body,trim:'#'+trim,shape,pattern}})
+function animalPanels(animal,vertex){
+ const {body,trim,shape,pattern}=animal.design
+ const dark='#101932',white='#fff9e6'
+ for(const side of [-1,1]){
+  function panel(color,pts,z=-30){polygon(pts.map(([x,y])=>vertex([side*x,y,z])),color)}
+  function oval(color,x,y,w,h,z=-30){
+   panel(color,Array.from({length:14},(_,i)=>[x+w*Math.cos(i*Math.PI/7),y+h*Math.sin(i*Math.PI/7)]),z)
+  }
+  if(shape==='bird'||shape==='bat'){
+   for(let j=0;j<4;j++)panel(j%2?body:trim,[[12,-8],[65-9*j,-31+12*j],[44-6*j,-2+7*j],[18,3]])
+  }
+  if(['bug','butterfly','feeler'].includes(shape)){
+   panel(trim,[[5,-19],[17,-42],[8,-18]])
+   oval(trim,17,-42,3,3)
+   if(shape!=='feeler'){
+    oval(shape==='butterfly'?dark:'#92e7fa',36,-19,23,18)
+    oval(body,35,-18,18,14);oval(trim,34,4,15,10)
+   }
+  }
+  if(shape==='legs'||shape==='tentacle'){
+   for(let i=0;i<4;i++){
+    const y=-32+i*15
+    panel(i%2?trim:body,[[7,-14],[38,y-4],[51,y+10],[37,y+2],[8,-3]])
+   }
+  }
+  if(shape==='claw')panel(body,[[13,1],[29,-12],[32,-31],[48,-43],[41,-26],[56,-34],[50,-14],[34,-6],[17,6]])
+  if(shape==='fin'){
+   panel(body,[[0,0],[34,21],[23,5],[0,-7]])
+   panel(trim,[[0,-18],[0,-46],[14,-14]])
+  }
+  if(shape==='hood'||shape==='trunk'||shape==='fold')oval(body,21,-14,14,20)
+  if(shape==='shell'||shape==='spiral'){
+   oval(trim,16,-16,15,26);oval(body,16,-16,12,22)
+   for(let j=0;j<3;j++)oval(trim,16,j*11-27,6,5)
+  }
+  if(shape==='spike'||shape==='mane')for(let j=0;j<6;j++){
+   const a=j*.56
+   panel(trim,[[0,-15],[Math.sin(a)*37,-15-Math.cos(a)*36],[Math.sin(a+.55)*24,-15-Math.cos(a+.55)*24]])
+  }
+  if(pattern==='spots')for(const [x,y] of [[27,-13],[38,-6],[45,-15]])oval(trim,x,y,4,4)
+  if(pattern==='stripes'||pattern==='blaze')for(let j=0;j<3;j++)panel(trim,[[19+9*j,-18+j*5],[26+9*j,-14+j*5],[24+9*j,4+j*3]])
+  if(['point','long','bat'].includes(shape)){
+   const h=shape==='long'?-53:-36
+   panel(body,[[4,-17],[19,h],[18,-6]]);panel(trim,[[9,-18],[17,h+7],[15,-13]])
+  }
+  if(['round','snout','wool','tusk'].includes(shape)){
+   oval(pattern==='mask'?trim:body,15,-23,shape==='wool'?13:9,10)
+   oval(trim,15,-23,5,6)
+  }
+  if(['antler','horns','curl'].includes(shape)){
+   panel(trim,[[7,-18],[17,-37],[27,-44],[22,-30],[12,-14]])
+   if(shape==='antler')panel(trim,[[15,-29],[12,-45],[20,-30]])
+   if(shape==='curl'){oval(trim,21,-17,12,14);oval(body,21,-17,6,7)}
+  }
+  panel(body,Array.from({length:17},(_,i)=>[19*Math.sin(i*Math.PI/16),-11-17*Math.cos(i*Math.PI/16)]))
+  if(pattern==='bib'||shape==='bird'||shape==='point')panel(trim,[[0,5],[18,-13],[5,-8],[0,-12]])
+  if(pattern==='blaze'||pattern==='stripes')panel(trim,[[0,-28],[5,-25],[0,-14]])
+  if(pattern==='mask'||pattern==='spots')oval(trim,9,-14,9,8)
+  if(shape==='frog'||shape==='reptile')oval(body,11,-20,10,10)
+  const y=shape==='frog'?-22:-14
+  oval(white,9,y,5,5);oval(dark,8,y,3.5,4);oval(white,7,y-2,1,1)
+  if(shape==='bird')panel('#ffb72f',[[0,-10],[7,-6],[0,animal.name==='Hummingbird'?21:5]])
+  else if(shape==='trunk')panel(trim,[[0,-9],[6,-9],[3,17],[0,19]])
+  else if(shape==='horn')panel(white,[[0,-32],[6,-6],[0,0]])
+  else if(shape==='snout'){oval(trim,5,-3,6,7);oval(dark,5,-3,2,3)}
+  else if(shape==='reptile'||pattern==='teeth'){
+   panel(dark,[[0,-6],[14,-8],[9,1],[0,2]])
+   for(let j=0;j<3;j++)panel(white,[[j*4,-6],[4+j*4,-6],[2+j*4,-1]])
+  }else panel(dark,[[0,-2],[5,-7],[0,-8]])
+  if(shape==='tusk'||animal.name==='Mammoth')panel(white,[[7,-4],[23,-13],[13,5]])
+  if(pattern==='crest')oval('#fa3038',3,-30,5,9)
+ }
+}
+const previews=new Map()
+function previewJet(animal){
+ if(!previews.has(animal)){
+  const tile=document.createElement('canvas')
+  tile.width=240;tile.height=156
+  const screen=c
+  try{
+   c=tile.getContext('2d')
+   model({i:1,x:0,y:0,z:0,animal},false,1,0,.55,0,(x,y,z)=>[120+x*1.7,88+y*1.7,1.7])
+   previews.set(animal,tile.toDataURL())
+  }finally{c=screen}
+ }
+ const image=new Image()
+ image.src=previews.get(animal);image.alt=''
+ image.style.cssText='display:block;width:120px;max-width:100%;margin:auto'
+ return image
+}
+const animals=packs.flatMap((pack,i)=>pack.split(' ').map((entry,j)=>{
  const [name,hex]=entry.split(':')
  const stats=bonuses[i]
  const perk=stats.map((n,j)=>n?'+'+n+'% '+traits[j]:'').filter(Boolean).join(' / ')
- return {name,icon:String.fromCodePoint(parseInt(hex,16)),perk,stats}
+ return {name,design:designs[i*10+j],icon:String.fromCodePoint(parseInt(hex,16)),perk,stats}
 }))
 function beginStage(){
     start()
@@ -72,7 +270,8 @@ function beginStage(){
 }
 function chooseAnimals(){
  if(localOwner)team[0].animal=animals.find(a=>a.name==='Fox')
- if(localOwner&&team.length===1)return beginStage()
+ let current=team.findIndex(p=>!p.animal)
+ if(current===-1)return beginStage()
  state='pick';keys={}
  $('main').hidden=false
  $('#map').hidden=$('#pause').hidden=$('#go').hidden=true
@@ -83,7 +282,6 @@ function chooseAnimals(){
  panel.innerHTML='<div class="animals"><div id="pilots"></div><input type="search" id="findPet" placeholder="Search 100 animals" aria-label="Animal name"> <select id="trait" aria-label="Filter by perk"><option>All perks</option></select> <b id="total"></b><div id="roster"></div></div>'
  const search=$('#findPet'),filter=$('#trait'),grid=$('#roster')
  traits.forEach(t=>filter.add(new Option(t)))
- let current=localOwner?1:0
  function refresh(){
   $('#info').textContent='P'+(current+1)+' picks next. The stage starts when everyone has chosen.'
   $('#pilots').replaceChildren()
@@ -102,11 +300,14 @@ function chooseAnimals(){
   if(!matches.length)grid.textContent='No matches. Try another name or select All perks.'
   for(const animal of matches){
    const button=document.createElement('button')
-   button.innerHTML='<span>'+animal.icon+'</span>'+animal.name+'<small>'+animal.perk+'</small>'
+   button.innerHTML=animal.name+'<small>'+animal.perk+'</small>'
+   button.prepend(previewJet(animal))
    button.classList.toggle('active',team[current].animal===animal)
    button.onclick=()=>{
     if(state!=='pick')return
     team[current].animal=animal
+    progress.pilots[current.i]={...progress.pilots[current.i],animal:animal.name}
+    save()
     current=team.findIndex(p=>!p.animal)
     if(current!==-1){
      search.value='';filter.selectedIndex=0;refresh();grid.scrollTop=0;return
@@ -185,11 +386,11 @@ const liveries=[...colors,'#fe7739','#87ff69','#eb82ff','#ff4747','#94beff','#ff
 let racers=[],raceTime=0
 function raceMode(){return ['race','pit','results'].includes(state)}
 function startRace(){
- team=loadTeam().slice(0,1)
+ team=loadTeam()
  raceTime=-3
  racers=liveries.map((color,i)=>({
-  i,color,name:i<1?'P'+(i+1):'BOT '+i,x:[0,-125,125,-250,250][i%5],y:i<5?55:-90,
-  bank:0,lift:0,dist:0,next:1,pace:i<1?speedFactor(team[i]):1.01-i*.011,
+  i,color,name:i<team.length?'P'+(i+1):'BOT '+(i-team.length+1),x:[0,-125,125,-250,250][i%5],y:i<5?55:-90,
+  bank:0,lift:0,dist:0,next:1,pace:i<team.length?speedFactor(team[i]):1.01-i*.011,
   effect:0,finish:Infinity
  }))
  resumeRace()
@@ -212,7 +413,7 @@ function raceTick(dt){
  for(const r of racers){
   if(r.finish<Infinity)continue
   const target=gate(r.next)
-  if(r.i<1){
+  if(r.i<team.length){
    const [up,left,down,right]=controls[r.i]
    const axis=i=>Math.abs(pads[r.i]?.axes[i])>.18?pads[r.i].axes[i]:0
    r.bank=clamp((keys[right]||0)-(keys[left]||0)+axis(0),1)
@@ -229,14 +430,14 @@ function raceTick(dt){
   r.dist+=velocity*dt
   r.effect=Math.max(0,r.effect-dt)
   if(r.dist>=r.next*150&&r.next<20){
-   if(Math.hypot(r.x-target.x,r.y-target.y)<=120)r.effect=.83
+   if(Math.hypot(r.x-target.x,r.y-target.y)<=120){r.effect=.83;if(r.i<team.length)swoosh()}
    r.next++
   }
   if(r.dist>=raceLength)r.finish=raceTime-(r.dist-raceLength)/velocity
  }
  if(team.every(p=>racers[p.i].finish<Infinity)){
   standings().forEach((r,index)=>{
-   if(r.i>=1)return
+   if(r.i>=team.length)return
    const p=team[r.i]
    p.place=index+1;p.reward=prizes[index]??10;p.cash+=p.reward;p.score+=p.reward
   })
@@ -245,11 +446,11 @@ function raceTick(dt){
 }
 function drawRace(){
  const order=standings()
- const columns=1,rows=1
+ const columns=team.length===1?1:2,rows=team.length>2?2:1
  const width=W/columns,height=H/rows,scale=Math.min(width/1040,height/640)
- for(const pilot of racers.slice(0,1)){
+ for(const pilot of racers.slice(0,team.length)){
   c.save()
-  c.translate((pilot.i%columns)*width,Math.floor(pilot.i/columns)*height)
+  c.translate((team.length===3&&pilot.i===2?.5:pilot.i%columns)*width,Math.floor(pilot.i/columns)*height)
   c.beginPath();c.rect(1,1,width-2,height-2);c.clip()
   c.drawImage(sky,-width*.12-pilot.x*width*.00022,-height*.12-pilot.y*height*.00032,width*1.24,height*1.24)
   c.translate(width/2,height/2);c.scale(scale,scale)
@@ -316,7 +517,7 @@ function menu(mode){
  const results=mode==='results'
  $('main [onclick]').hidden=raceMode()
  if(raceMode()){
-  $('#tag').textContent='GALAXY RACE / 9 BOTS / 3,000 M'
+  $('#tag').textContent='GALAXY RACE / ' + (10-team.length) + ' BOTS / 3,000 M'
   $('h1').innerHTML=results?'RACE <em>OVER</em>':'PAUSED'
   $('#info').textContent=results?'1st +100 / 2nd +50 / 3rd +20 / 4th–10th +10. Upgrades cost 500 each.':'Fly up, down, left and right through turquoise rings to boost.'
  }
@@ -334,7 +535,7 @@ function menu(mode){
  showSkin()
  if(localOwner)panel.append(skin)
  button('Galaxy race',startRace)
- panel.insertAdjacentHTML('beforeend','<small>Auto throttle · You vs 9 bots / Fly through rings to boost</small><small>Campaign pilots</small>')
+ panel.insertAdjacentHTML('beforeend','<small>Auto throttle · ' + count + ' local / ' + (10-count) + ' bots / Fly through rings to boost</small><small>Players for campaign and race</small>')
  for(let i=1;i<=4;i++)button(i,()=>{count=i;menu(mode)},count===i)
  panel.insertAdjacentHTML('beforeend','<small>'+['P1 WASD','P2 Arrows','P3 IJKL','P4 8456'].slice(0,count).join(' · ')+'  /  Gamepads supported</small>')
  }else{
@@ -370,7 +571,7 @@ function start(){
 function pause(){if(state==='race')menu('pit');else if(state==='pit')resumeRace();else if(state==='play')menu('pause');else if(state==='pause')$('#go').click()}
 $('#pause').onclick=pause
 onblur=()=>{keys={};if(state==='play'||state==='race')pause()}
-onkeydown=e=>{if(e.target.matches?.('input,select'))return;if(atlas.open)return;if(!e.repeat&&e.key.toLowerCase()==='g')return openMap();keys[e.key.toLowerCase()]=1;if(!e.repeat&&e.key==='Escape')pause()}
+onkeydown=e=>{if(e.target.matches?.('input,select'))return;if(atlas.open)return;if(!e.repeat&&e.key.toLowerCase()==='m')return toggleSound();if(!e.repeat&&e.key.toLowerCase()==='g')return openMap();keys[e.key.toLowerCase()]=1;if(!e.repeat&&e.key==='Escape')pause()}
 onkeyup=e=>delete keys[e.key.toLowerCase()]
 const clamp=(v,n)=>Math.max(-n,Math.min(n,v))
 function burst(o,color){
@@ -393,6 +594,7 @@ function tick(dt){
  p.x=clamp(p.x+p.bank*dt*410*speedFactor(p)*(1+p.animal.stats[0]/100),465);p.y=clamp(p.y+clamp((keys[d]||0)-(keys[u]||0)+axis(1),1)*dt*410*speedFactor(p)*(1+p.animal.stats[0]/100),234)
  p.flash-=dt
  if((p.cd-=dt)<=0){
+ pew(p)
  p.cd=.145/(1+p.animal.stats[1]/100)
  for(let j=0;j<p.gun;j++)shots.push({p,x:p.x+(j-(p.gun-1)/2)*16,y:p.y,z:0,vx:0,vy:0,vz:1520*(1+p.animal.stats[3]/100),color:colors[p.i]})
  }}
@@ -459,6 +661,8 @@ function model(o,robot=false,scale=1,yaw=0,pitch=.38,roll=0,projectPoint=project
  }
  let accent=robot?enemy[o.k]||enemy[0]:(o.color||colors[o.i])
  const kitsune=localOwner&&!robot&&o.i===0&&progress.kitsune!==false
+ const skin=!robot&&!kitsune&&o.animal?.design
+ if(skin)accent=skin.trim
  if(kitsune){
   accent='#61d4ff'
   const t=performance.now()*.004
@@ -495,11 +699,11 @@ function model(o,robot=false,scale=1,yaw=0,pitch=.38,roll=0,projectPoint=project
  }else{
  for(let s of [-1,1]){
  let tip=[s*55,1,-34],root=[s*6,-5,33],rear=[s*10,3,-24],ridge=[s*25,-5,-12]
- face([tip,root,ridge],kitsune?'#86dfff':'#e5f3ff');face([ridge,root,rear],kitsune?'#092873':'#687eae');face([tip,ridge,rear],accent)
+ face([tip,root,ridge],skin?skin.body:kitsune?'#86dfff':'#e5f3ff');face([ridge,root,rear],skin?skin.trim:kitsune?'#092873':'#687eae');face([tip,ridge,rear],accent)
  face([[s*17,1,-27],[s*19,-24,-33],[s*21,0,-4]],accent)
  box(s*15,3,-17,12,12,35,kitsune?'#092467':'#354872');box(s*15,3,-36,9,7,4,accent)
  let nose=[0,0,68],top=[0,-12,-16],base=[s*12,6,-29]
- face([nose,top,base],kitsune?(s<0?'#83d6ff':'#123b9e'):(s<0?'#efffff':'#899ec9'))
+ face([nose,top,base],skin?(s<0?skin.body:skin.trim):kitsune?(s<0?'#83d6ff':'#123b9e'):(s<0?'#efffff':'#899ec9'))
  face([nose,[0,-15,3],[s*7,-7,-9]],'#164583')
  face([base,top,[0,5,-32]],kitsune?'#081f64':'#354564')
  }}
@@ -516,6 +720,7 @@ function model(o,robot=false,scale=1,yaw=0,pitch=.38,roll=0,projectPoint=project
    patch([[0,4],[4,0],[0,-2]],'#071943')
   }
  }
+ if(skin)animalPanels(o.animal,vertex)
  if(!robot)for(let s of [-1,1]){
  let [x,y,f]=vertex([15*s,3,-39]);light(x,y,4*f*scale,accent);light(x,y,2*f*scale,'white')}
 }
@@ -568,6 +773,7 @@ function draw(t){
 }
 let last=0
 function frame(ms){
+ soundtrack()
  let dt=Math.min(.08,(ms-last)/1000);last=ms
  while(!atlas.open&&(state==='play'||state==='race')&&dt>0){let step=Math.min(.01,dt);if(state==='race')raceTick(step);else tick(step);dt-=step}
  draw(ms/1000);requestAnimationFrame(frame)
@@ -588,6 +794,9 @@ function checkLocalInstall(){
  marker.src=profile[0]+'AppData/Local/GalaxyRescue/solar-nine.svg'
 }
 checkLocalInstall()
+
+
+
 
 
 

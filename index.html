@@ -40,6 +40,9 @@ main:has(.animals) p{max-width:800px;margin:0 0 2vh}
 .animals span{display:block;font:clamp(18px,4vh,36px) "Segoe UI Emoji",sans-serif}
 .animals small{font:12px system-ui;letter-spacing:0;text-transform:none;margin:3px 0}
 .animals button.active{box-shadow:inset 0 0 0 2px #75ffff}
+#sound{position:fixed;right:176px;top:10px;padding:9px;z-index:2;letter-spacing:1px}
+main:not([hidden])~#sound{right:12px}
+@media(max-width:680px){#sound{top:54px;font-size:10px;right:165px}main:not([hidden])~#sound{top:4px}}
 </style>
 <canvas></canvas><button id="pause" hidden>Ⅱ</button>
 <button id="map" hidden>Map [G]</button>
@@ -54,7 +57,8 @@ main:has(.animals) p{max-width:800px;margin:0 0 2vh}
 <section></section>
 <button onclick="openMap()">Galaxy map [G]</button><button id="go"></button>
 </main>
-<script src="game.js"></script></html>
+<button id="sound" type="button"></button><script src="game.js"></script></html>
+
 
 
 
