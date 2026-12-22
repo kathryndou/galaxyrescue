@@ -864,7 +864,10 @@ function menu(mode){
 }
 let checkpoint,blast,acidSplash,rexBoss=false,doubleBoss=false,bossArrival=null
 let shockStart=null
-const shockCharge=1.4,shockBlast=2.4
+const shockCharge=1.8,shockBlast=3
+const blueScreen=document.createElement('div')
+blueScreen.style.cssText='position:fixed;inset:0;background:radial-gradient(ellipse closest-corner,#fff 0%,#edffff 35%,#bfffff 75%,#56faff 100%);pointer-events:none;z-index:9999;opacity:0'
+document.body.append(blueScreen)
 let fruits=[],nextFruit=0
 function start(){
  shockStart=null
@@ -918,6 +921,7 @@ onkeydown=e=>{
    const p=team[0]
    if(e.repeat||p.hp<=0||blast)return
    shockStart=time
+   surroundPilot()
    p.x=p.y=p.bank=0
    if(!p.fox){p.fox=true;p.shift=time;p.tips=[]}
    p.flash=0
@@ -1233,6 +1237,40 @@ function bossAttack(b,dt){
  }
  if(time>a.impact+.65){b.smash=null;b.nextSmash=false;b.charge=.65}
 }
+function spawnEnemy(k){
+ let hp=[550_000_000,1_100_000_000,5_500_000_000][k]
+ bots.push({k,hp,max:hp,r:29+k*6,x:0,y:0,z:1700,base:Math.random()*700-350,row:Math.random()*340-170,phase:Math.random()*7,cd:.15,flash:0})
+}
+function surroundPilot(){
+ const active=bots.length
+ for(const k of queue){
+  if(k===3)spawnBosses()
+  else spawnEnemy(k)
+ }
+ queue=[]
+ bots.forEach((b,i)=>{
+  b.incoming=i>=active
+  b.originX=b.x;b.originY=b.y
+ })
+ bots.sort((a,b)=>Number(b.k===3)-Number(a.k===3))
+ const inner=Math.min(14,bots.length)
+ const ranks=Math.ceil((bots.length-inner)/32)
+ bots.forEach((b,i)=>{
+  const rank=i<inner?0:1+Math.floor((i-inner)/32)
+  const first=rank?inner+(rank-1)*32:0
+  const n=rank?Math.min(32,bots.length-first):inner
+  const angle=2*Math.PI*((i-first)/n+rank*.037)
+  const radius=207+rank*92/Math.max(1,ranks)
+  const depth=1+b.z/800
+  b.rank=rank;b.angle=angle
+  b.targetX=Math.cos(angle)*radius*depth
+  b.targetY=Math.sin(angle)*radius*depth
+  if(b.incoming){
+   b.originX=b.targetX*5
+   b.originY=b.targetY*5
+  }
+ })
+}
 function bossWave(){
  if(bossArrival===null){
   bossArrival=time+3
@@ -1287,6 +1325,11 @@ function tick(dt){
  if(wrecks.length)wrecks=wrecks.filter(w=>time-w.start<breakDuration)
  if(shockStart!==null){
   const age=time-shockStart
+  for(const b of bots){
+   const u=1-(1-fraction((age-b.rank*.055)/1.35))**3
+   b.x=b.originX+(b.targetX-b.originX)*u
+   b.y=b.originY+(b.targetY-b.originY)*u
+  }
   updateSparks(dt)
   if(time>=shockStart+shockBlast&&previousTime<shockStart+shockBlast){
    for(const b of bots)if(b.hp>0)destroyBot(b,team[0])
@@ -1325,8 +1368,7 @@ function tick(dt){
   if(!bots.length)bossWave()
  }else{
  queue.shift();spawn=.72-.09*difficulty()
- let hp=[550_000_000,1_100_000_000,5_500_000_000][k]
- bots.push({k,hp,max:hp,r:29+k*6,x:0,y:0,z:1700,base:Math.random()*700-350,row:Math.random()*340-170,phase:Math.random()*7,cd:.15,flash:0})
+ spawnEnemy(k)
  }}
  let pads=navigator.getGamepads?.()||[]
  for(let p of team){
@@ -2371,36 +2413,40 @@ function drawSpeech(p,x,y,message,age,duration){
  write(message,0,10,'#301060',message.length>18?24:30,'center')
  c.restore()
 }
-function drawShockwave(p){
+// Move the live enemies into the inner ring and show reserves in concentric ranks.
+function drawEncirclement(){
  const age=time-shockStart
- if(age<=shockCharge)return
- const [x,y]=project(p.x,p.y,0)
- const charge=fraction((age-shockCharge)/(shockBlast-shockCharge))
- const t=fraction((age-shockBlast)/.8)
- const reach=Math.hypot(Math.max(x,W-x),Math.max(y,H-y))
- const radius=Math.max(480*S,reach*.75)*charge
- c.save()
- c.translate(x,y)
- c.globalCompositeOperation='lighter'
- c.globalAlpha=charge**1.5*Math.max(0,1-4*t)
- const fire=c.createRadialGradient(0,0,0,0,0,radius)
- fire.addColorStop(0,'white')
- fire.addColorStop(.55,'#fff')
- fire.addColorStop(.8,'#a8ffffdc')
- fire.addColorStop(1,'#398aff00')
- c.fillStyle=fire
- c.fillRect(-radius,-radius,radius*2,radius*2)
- if(t>0){
-  const wave=reach*t*(1.5-.5*t)
-  c.globalAlpha=1-t**3
-  c.shadowColor='#61efff';c.shadowBlur=48*S
-  sceneRing(0,0,wave,'#36ccff88',110*S*(1-t))
-  sceneRing(0,0,wave,'#aeffff',62*S*(1-t))
-  c.shadowColor='white';c.shadowBlur=22*S
-  sceneRing(0,0,wave,'white',30*S*(1-t))
-  sceneRing(0,0,wave*.87,'#dfffff',9*S*(1-t))
+ const aim=fraction((age-1.25)/.55)
+ for(let i=bots.length-1;i>=0;i--){
+  const b=bots[i],{rank,angle,k}=b
+  const [x,y,f]=project(b.x,b.y,b.z)
+  const radius=Math.hypot(x-W/2,y-H/2)
+  c.save()
+  c.translate(x,y)
+  if(!rank){
+   const scale=(k===3?56:24)*S/(b.r*f)
+   c.save();c.scale(scale,scale);c.translate(-x,-y)
+   if(b.rex)drawRexBoss(b)
+   else model(b,true,b.r/32,0,.15)
+   c.restore()
+  }
+  c.rotate(angle);c.scale(S,S)
+  if(rank){
+   polygon([[-8,0],[7,-6],[4,0],[7,6]],enemy[k])
+   polygon([[-6,0],[5,-2],[5,2]],'#fff')
+  }
+  if(aim>0){
+   c.globalAlpha=aim
+   const muzzle=rank?7:k===3?52:22
+   if(!rank){
+    c.strokeStyle='#ff345da8';c.lineWidth=1.6
+    c.beginPath();c.moveTo(-muzzle,0);c.lineTo(-radius/S+38,0);c.stroke()
+   }
+   c.fillStyle='#ffebc2';c.shadowColor='#ff183b';c.shadowBlur=12*S
+   c.beginPath();c.arc(-muzzle,0,rank?2:5,0,2*Math.PI);c.fill()
+  }
+  c.restore()
  }
- c.restore()
 }
 function drawFireFox(p){
  const [cx,cy]=project(p.x,p.y,0)
@@ -2431,11 +2477,11 @@ function drawFireFox(p){
    const power=fraction(time-shockStart-shockCharge)*fraction((shockStart+shockBlast+.8-time)/.8)
    if(power>0){
     c.save();c.globalCompositeOperation='lighter';c.globalAlpha=power
-    c.shadowBlur=32*S;c.shadowColor='#63ffff';c.strokeStyle='#fff';c.lineWidth=24
+    c.shadowBlur=52*S;c.shadowColor='#00ffff';c.strokeStyle='#fff';c.lineWidth=36
     c.beginPath()
     for(let j=0;j<=16;j++)c.lineTo(...plume(j/16,0))
     c.stroke()
-    blueGlow(...plume(.85,0),260)
+    blueGlow(...plume(.85,0),330)
     c.restore()
    }
   }
@@ -2643,7 +2689,8 @@ function draw(t){
  model({x:W*.21/S,y:H*(localOwner?-.035:.08)/S,z:0,i:0},false,localOwner?2.35:3.6,localOwner?0.22:.65,.6+.08*Math.sin(t),localOwner?-.12:-.38)
  return}
  for(const wreck of wrecks)drawWreck(wreck)
- for(let b of [...bots].sort((a,b)=>b.z-a.z)){
+ if(flight&&shockStart!==null)drawEncirclement()
+ else for(let b of [...bots].sort((a,b)=>b.z-a.z)){
  if(b.rex)drawRexBoss(b)
  else model(b,true,b.r/32,.2*Math.sin(t+b.phase),.15)
  let [x,y,f]=project(b.x,b.y,b.z)
@@ -2667,7 +2714,6 @@ function draw(t){
  }else if(p.focused)drawSpeech(p,px,py,'its time to lock in',time-p.lockSpeech,2.5)
  if(p.mouthLaser)drawMouthLaser(p,px,py)
  }
- if(shockStart!==null)drawShockwave(team[0])
  for(let a of [...shots,...sparks]){
  let [x,y,f]=project(a.x,a.y,a.z)
  if(a.life){
@@ -2763,7 +2809,7 @@ function draw(t){
   const p=team[0],items=[['Z',p.fox?'JET FORM':'KITSUNE'],['E','TRIDENTS',p.tridentReady],
    ['X','MISSILES',p.missileReady],['F','CRYSTALS',p.crystalReady],['C','ACID',p.acidReady]]
   if(progress.tailLaser)items.push(['Q','NINE TAILS',p.laserReady])
-  items.push(['R','SELF-DESTRUCT'],['G','SHOCKWAVE'])
+  items.push(['R','SELF-DESTRUCT'],['G','NEON BLAST'])
   if(p.fox)items.push(['V',p.focused?'CUTE FACE':'LOCK IN'])
   c.save()
   const scale=Math.min(1,W/600,H/425)
@@ -2804,7 +2850,10 @@ function frame(ms){
   else tick(step)
   dt-=step
  }
- draw(ms/1000);requestAnimationFrame(frame)
+ const blue=state==='play'&&!atlas.open&&shockStart!==null?fraction((time-shockStart-shockBlast+.42)/.42):0
+ blueScreen.style.opacity=String(blue)
+ if(blue<1)draw(ms/1000)
+ requestAnimationFrame(frame)
 }
 let localOwner=false
 function bootGame(){
