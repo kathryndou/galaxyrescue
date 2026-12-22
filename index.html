@@ -43,6 +43,13 @@ main:has(.animals) p{max-width:800px;margin:0 0 2vh}
 #sound{position:fixed;right:176px;top:10px;padding:9px;z-index:2;letter-spacing:1px}
 main:not([hidden])~#sound{right:12px}
 @media(max-width:680px){#sound{top:54px;font-size:10px;right:165px}main:not([hidden])~#sound{top:4px}}
+summary{cursor:pointer;color:#71faff;margin:12px 0}
+.equipment{display:inline-flex;flex-direction:column;margin:4px 8px 4px 0}
+.transfer input{width:115px}
+.transfer label{display:inline-flex;flex-direction:column;gap:5px;font-size:13px}
+.equipment input,.transfer select,.transfer input{background:#101833;color:white;border:1px solid #556399;border-radius:6px;padding:8px;font:bold 13px monospace;text-transform:uppercase}
+.equipment button{padding:9px;margin:4px 0 0;letter-spacing:1px}
+.equipment button:disabled{opacity:.55;cursor:default}
 </style>
 <canvas></canvas><button id="pause" hidden>Ⅱ</button>
 <button id="map" hidden>Map [G]</button>
