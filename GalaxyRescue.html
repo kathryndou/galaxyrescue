@@ -925,7 +925,7 @@ function menu(mode){
  let home=mode==='home',shop=mode==='shop',dead=mode==='dead',win=mode==='win'
  $('#tag').textContent=home?'✦   100,000 galaxies   /   1,000,000 stages':label()
  $('h1').innerHTML=home?'GALAXY<br><em>RESCUE</em>':shop?'STAGE <em>CLEAR</em>':dead?'SQUAD<br><em>DOWN</em>':win?'GALAXY<br><em>SAVED</em>':'PAUSED'
- $('#info').innerHTML=home?'Steer your jet to line up shots. Both forms fire bullets automatically. Special attacks recharge in 8 seconds.<br>Hold T to grab a meteor. Steer to aim and release T to throw it. After 10 throws, wait 8 seconds.':shop?'All jets repaired. Spend 500 points per upgrade.<br>Gun adds barrels up to five, then increases damage. Defense reduces incoming damage.':win?'Final boss defeated! Explore the galaxy map to revisit any sector.':dead?'Retry with your squad’s points and upgrades from the start of this stage.':'Steer with WASD, arrows, IJKL or - P [ ]. Press Esc to resume.'
+ $('#info').innerHTML=home?'Steer your jet to line up shots. Both forms fire bullets automatically. Special attacks recharge in 8 seconds.<br>Choose a Dragon skin for dragon attacks. As Kitsune, hold T to grab a meteor. Steer to aim and release T to throw it. After 10 throws, wait 8 seconds.':shop?'All jets repaired. Spend 500 points per upgrade.<br>Gun adds barrels up to five, then increases damage. Defense reduces incoming damage.':win?'Final boss defeated! Explore the galaxy map to revisit any sector.':dead?'Retry with your squad’s points and upgrades from the start of this stage.':'Steer with WASD, arrows, IJKL or - P [ ]. Press Esc to resume.'
  const results=mode==='results'
  $('main [onclick]').hidden=raceMode()
  if(raceMode()){
@@ -973,15 +973,6 @@ function menu(mode){
  team.forEach((p,i)=>{
  panel.insertAdjacentHTML('beforeend','<small style="color:'+colors[i]+'">P'+(i+1)+' · '+(results?'#'+p.place+' +'+p.reward+' pts / ':'')+p.score+' points earned · '+p.cash+' available</small>')
  if(shop||results)equipment(panel,p,true)
- if((shop||results)&&localOwner&&p.i===0){
-  const unlock=button(progress.tailLaser?'Nine Tails [Q] equipped':'Unlock Nine Tails [Q] · 500',()=>{
-   if(progress.tailLaser||p.cash<500)return
-   p.cash-=500;progress.tailLaser=true;bank();menu(mode)
-  })
-  unlock.disabled=progress.tailLaser||p.cash<500
-  unlock.style.opacity=unlock.disabled?.6:1
-  panel.insertAdjacentHTML('beforeend','<small>Campaign · 9 blue lasers × 300M damage · 8s recharge</small>')
- }
  })
  if(shop||dead||mode==='pause')button('Change animal',()=>chooseAnimals(mode))
  if(!win)button('Quit to title',()=>{level=progress.last;resize();menu('home')})
@@ -1218,6 +1209,8 @@ function drawDragonCasts(){
   c.restore()
  }
 }
+let shockStart=null
+const shockCharge=1.8,shockBlast=3
 let holeStart=null,holeReady=0,holeSpent=false
 const pullDuration=1.45,holeDuration=1.9
 function openBlackHole(){
@@ -1266,7 +1259,7 @@ let foxSkin=foxSkins[0],nextSkin=null
 for(const skin of foxSkins)skin.paint=new Map()
 function chooseFoxSkin(){
  team[0].customJet=!!nextSkin
- foxSkin=nextSkin??(localOwner?foxSkins[Math.floor(Math.random()*foxSkins.length)]:foxSkins[0])
+ foxSkin=nextSkin??foxSkins[0]
  nextSkin=null
 }
 // Map the original Galaxy artwork onto the active palette, preserving alpha and contrast.
@@ -1287,8 +1280,8 @@ function start(){
  dragonReady={};dragonCasts=[]
  meteors=[];heldRock=null;nextRock=0;meteorThrows=meteorReady=0
  for(let i=0;i<5;i++)spawnMeteor(true)
- holeStart=null;holeReady=0
- $('#map').textContent=(localOwner||foxSkin.dragon)?'Map':'Map [G]'
+ shockStart=null;holeStart=null;holeReady=0
+ $('#map').textContent='Map'
  wrecks=[]
  fruits=[];nextFruit=5
  team[0].chewStart=-Infinity
@@ -1331,7 +1324,22 @@ onkeydown=e=>{
   if(!e.repeat&&key==='escape')finishScene()
   return
  }
- if(state==='play'&&(localOwner||foxSkin.dragon)&&!e.ctrlKey&&!e.altKey&&!e.metaKey){
+ if(state==='play'&&!e.ctrlKey&&!e.altKey&&!e.metaKey){
+  if(shockStart!==null&&key!=='escape'&&key!=='m')return
+  if(key==='n'){
+   const p=team[0]
+   if(e.repeat||p.hp<=0||blast||holeStart!==null)return
+   heldRock=null;dragonCasts=[]
+   shockStart=time
+   surroundPilot()
+   p.x=p.y=p.bank=0
+   if(!p.fox){p.fox=true;p.shift=time;p.tips=[]}
+   p.flash=0
+   bossArrival=null
+   shots=[]
+   swoosh()
+   return
+  }
   if(foxSkin.dragon&&Object.hasOwn(dragonPowers,key)){
    if(!e.repeat)castDragon(key)
    return
@@ -1348,7 +1356,7 @@ onkeydown=e=>{
    if(!e.repeat)grabMeteor()
    return
   }
-  if(key==='v'&&(localOwner||foxSkin.dragon)&&team[0].hp>0){
+  if(key==='v'&&team[0].hp>0){
    const p=team[0]
    if(e.repeat)return
    p.focused=!p.focused
@@ -1368,7 +1376,7 @@ onkeydown=e=>{
  if(!e.repeat&&key==='c'&&!e.ctrlKey&&!e.metaKey&&!e.altKey)return fireAcid()
  if(!e.repeat&&key==='x'&&!e.ctrlKey&&!e.metaKey)return fireVolley('missile')
  if(!e.repeat&&key==='e'&&!e.ctrlKey&&!e.metaKey&&!e.altKey)return fireVolley('trident')
- if(!e.repeat&&key==='z'&&!e.ctrlKey&&!e.metaKey&&(localOwner||foxSkin.dragon)&&state==='play'&&team[0].hp>0){
+ if(!e.repeat&&key==='z'&&!e.ctrlKey&&!e.metaKey&&state==='play'&&team[0].hp>0){
   const p=team[0]
   p.fox=!p.fox;p.shift=time;p.tips=[];p.pickupParts=[]
   burst(p,foxColor('#26baff'));swoosh()
@@ -1402,13 +1410,13 @@ function burst(o,color){
 const enemyHealthMultiplier=1.2,enemyDamageMultiplier=1.2
 const campaignHealth=100,fruitHealing=20
 const foxFireBoost=1.25
-const shotDamage=(b,p)=>localOwner&&p.i===0?250_000_000:(b.k===3?100:1)
+const shotDamage=(b,p)=>p.i===0?250_000_000:(b.k===3?100:1)
 function kitsuneSpecial(b,p,volley){
  damageBot(b,p,shotDamage(b,p),volley,true)
 }
 function damageBot(b,p,amount,volley,special=false,boost=1.2){
  if(b.hp<=0)return
- if(special&&localOwner&&p.i===0&&b.k!==3){
+ if(special&&p.i===0&&b.k!==3){
   amount=b.hp
  }else{
   // Protected targets share one damage limit across a volley.
@@ -1434,7 +1442,7 @@ function hitPilot(p,amount){
 }
 function selfDestruct(){
  const p=team[0]
- if(state!=='play'||!localOwner||p.hp<=0||blast)return
+ if(state!=='play'||p.hp<=0||blast)return
  blast={x:p.x,y:p.y,start:time,hits:new Set()}
  shots=[]
  for(const pilot of team)if(pilot.hp>0){
@@ -1447,7 +1455,7 @@ function selfDestruct(){
  }
 }
 const attackKeys=[['shift','enter'],['shift','enter'],['8','9'],['=','\\']]
-const canUseAnimalAttacks=p=>p.hp>0&&p.animal!==noAnimal&&!(localOwner&&p.i===0)
+const canUseAnimalAttacks=p=>p.hp>0&&p.animal!==noAnimal
 function fireMouthLaser(p){
  if(time<p.mouthLaserReady)return
  p.mouthLaserReady=time+attackCooldown
@@ -1497,7 +1505,7 @@ function fireGlass(p){
 }
 function fireAcid(){
  const p=team[0]
- if(state!=='play'||!localOwner||p.hp<=0||time<p.acidReady)return
+ if(state!=='play'||p.hp<=0||time<p.acidReady)return
  p.acidReady=time+attackCooldown
  acidSplash={x:p.x,y:p.y,start:time}
  shots.push({p,acid:true,x:p.x,y:p.y,z:0,vx:0,vy:0,vz:1250})
@@ -1524,7 +1532,7 @@ function tailBurn(b,p){
 function fireVolley(weapon){
  const p=team[0]
  const ready=weapon+'Ready'
- if(state!=='play'||!localOwner||p.hp<=0||time<p[ready])return
+ if(state!=='play'||p.hp<=0||time<p[ready])return
  const targets=bots.filter(b=>b.hp>0)
  if(!targets.length)return
  p[ready]=time+attackCooldown
@@ -1567,7 +1575,7 @@ function flyVolley(s){
 }
 function fireTails(){
  const p=team[0]
- if(state!=='play'||!localOwner||!progress.tailLaser||p.hp<=0||time<p.laserReady)return
+ if(state!=='play'||p.hp<=0||time<p.laserReady)return
  const distance=b=>(b.x-p.x)**2+(b.y-p.y)**2+b.z**2
  const locks=bots.filter(b=>b.hp>0).sort((a,b)=>distance(a)-distance(b)).slice(0,9)
  if(!locks.length)return
@@ -1673,6 +1681,36 @@ function spawnEnemy(k){
  const hp=enemyHealthMultiplier*[550_000_000,1_100_000_000,5_500_000_000][k]
  bots.push({k,hp,max:hp,r:29+k*6,x:0,y:0,z:1700,base:Math.random()*700-350,row:Math.random()*340-170,phase:Math.random()*7,cd:.15,flash:0})
 }
+function surroundPilot(){
+ const active=bots.length
+ for(const k of queue){
+  if(k===3)spawnBosses()
+  else spawnEnemy(k)
+ }
+ queue=[]
+ bots.forEach((b,i)=>{
+  b.incoming=i>=active
+  b.originX=b.x;b.originY=b.y
+ })
+ bots.sort((a,b)=>Number(b.k===3)-Number(a.k===3))
+ const inner=Math.min(14,bots.length)
+ const ranks=Math.ceil((bots.length-inner)/32)
+ bots.forEach((b,i)=>{
+  const rank=i<inner?0:1+Math.floor((i-inner)/32)
+  const first=rank?inner+(rank-1)*32:0
+  const n=rank?Math.min(32,bots.length-first):inner
+  const angle=2*Math.PI*((i-first)/n+rank*.037)
+  const radius=207+rank*92/Math.max(1,ranks)
+  const depth=1+b.z/800
+  b.rank=rank;b.angle=angle
+  b.targetX=Math.cos(angle)*radius*depth
+  b.targetY=Math.sin(angle)*radius*depth
+  if(b.incoming){
+   b.originX=b.targetX*5
+   b.originY=b.targetY*5
+  }
+ })
+}
 function bossWave(){
  if(bossArrival===null){
   bossArrival=time+3
@@ -1722,10 +1760,28 @@ function updateFruit(){
  })
 }
 function tick(dt){
+ const previousTime=time
  time+=dt
  if(holeStart!==null)return advanceBlackHole(dt)
  if(dragonCasts.length)updateDragonCasts()
  if(wrecks.length)wrecks=wrecks.filter(w=>time-w.start<breakDuration)
+ if(shockStart!==null){
+  const age=time-shockStart
+  for(const b of bots){
+   const u=1-(1-fraction((age-b.rank*.055)/1.35))**3
+   b.x=b.originX+(b.targetX-b.originX)*u
+   b.y=b.originY+(b.targetY-b.originY)*u
+  }
+  updateSparks(dt)
+  if(time>=shockStart+shockBlast&&previousTime<shockStart+shockBlast){
+   for(const b of bots)if(b.hp>0)destroyBot(b,team[0])
+   bots=[];queue=[]
+
+   if(audio&&!progress.muted)synth('noise',audio.currentTime,.8,4400,60,.8)
+  }
+  if(age>=shockBlast+.8){shockStart=null;clearStage()}
+  return
+ }
  if(blast){
   const radius=blastRadius()
   const [x,y]=project(blast.x,blast.y,0)
@@ -2211,7 +2267,7 @@ function model(o,robot=false,scale=1,yaw=0,pitch=.38,roll=0,projectPoint=project
  ;[[0,1,3,2],[4,5,7,6],[0,4,5,1],[2,6,7,3],[0,2,6,4],[1,3,7,5]].forEach((ids,i)=>face(ids.map(j=>v[j]),[col,'#253254','#98aacc','#10152a','#28335b','#49587b'][i]))
  }
  let accent=robot?enemy[o.k]||enemy[0]:(o.color||colors[o.i])
- const kitsune=(localOwner||o.preview||o.customJet)&&!robot&&o.i===0
+ const kitsune=!robot&&o.i===0
  if(o.pickupParts){
   for(const point of [[-55,1,-34],[55,1,-34],[0,0,68]]){
    const [x,y]=vertex(point)
@@ -2910,6 +2966,18 @@ function drawFireFox(p){
    return [d*Math.sin(a)+b*Math.cos(a),18-d*Math.cos(a)+b*Math.sin(a)]
   }
   fluffyTail(plume,37,k,t)
+  if(shockStart!==null){
+   const power=fraction(time-shockStart-shockCharge)*fraction((shockStart+shockBlast+.8-time)/.8)
+   if(power>0){
+    c.save();c.globalCompositeOperation='lighter';c.globalAlpha=power
+    c.shadowBlur=52*S;c.shadowColor='#00ffff';c.strokeStyle='#fff';c.lineWidth=36
+    c.beginPath()
+    for(let j=0;j<=16;j++)c.lineTo(...plume(j/16,0))
+    c.stroke()
+    blueGlow(...plume(.85,0),330)
+    c.restore()
+   }
+  }
   const [x,y]=plume(1,0)
   const tip={x:p.x+scale*(x*Math.cos(tilt)-y*Math.sin(tilt)),y:p.y+scale*(x*Math.sin(tilt)+y*Math.cos(tilt)),z:0}
   p.tips[k+4]=tip
@@ -3111,6 +3179,40 @@ function drawFruit(f){
  }
  c.restore()
 }
+function drawEncirclement(){
+ const age=time-shockStart
+ const aim=fraction((age-1.25)/.55)
+ for(let i=bots.length-1;i>=0;i--){
+  const b=bots[i],{rank,angle,k}=b
+  const [x,y,f]=project(b.x,b.y,b.z)
+  const radius=Math.hypot(x-W/2,y-H/2)
+  c.save()
+  c.translate(x,y)
+  if(!rank){
+   const scale=(k===3?56:24)*S/(b.r*f)
+   c.save();c.scale(scale,scale);c.translate(-x,-y)
+   if(b.rex)drawRexBoss(b)
+   else model(b,true,b.r/32,0,.15)
+   c.restore()
+  }
+  c.rotate(angle);c.scale(S,S)
+  if(rank){
+   polygon([[-8,0],[7,-6],[4,0],[7,6]],enemy[k])
+   polygon([[-6,0],[5,-2],[5,2]],'#fff')
+  }
+  if(aim>0){
+   c.globalAlpha=aim
+   const muzzle=rank?7:k===3?52:22
+   if(!rank){
+    c.strokeStyle='#ff345da8';c.lineWidth=1.6
+    c.beginPath();c.moveTo(-muzzle,0);c.lineTo(-radius/S+38,0);c.stroke()
+   }
+   c.fillStyle='#ffebc2';c.shadowColor='#ff183b';c.shadowBlur=12*S
+   c.beginPath();c.arc(-muzzle,0,rank?2:5,0,2*Math.PI);c.fill()
+  }
+  c.restore()
+ }
+}
 function drawPilots(){
  for(let p of team)if(p.hp>0){
  let [x,y,f]=project(p.x,p.y,450)
@@ -3122,7 +3224,8 @@ function drawPilots(){
  if(p.fox)drawFireFox(p)
  else model(p,false,.78,p.bank*.21,.54-(p.lift||0)*.22,p.bank*.58)
  c.globalAlpha=1
- if(p.focused)drawSpeech(p,px,py,'its time to lock in',time-p.lockSpeech,2.5)
+ if(shockStart!==null&&p.i===0)drawSpeech(p,px,py,'ok thats it',time-shockStart,shockCharge)
+ else if(p.focused)drawSpeech(p,px,py,'its time to lock in',time-p.lockSpeech,2.5)
  if(p.mouthLaser)drawMouthLaser(p,px,py)
  }
 }
@@ -3171,7 +3274,7 @@ const skinActions=document.createElement('footer')
 const randomSkin=document.createElement('button'),closePicker=document.createElement('button')
 randomSkin.textContent='Random'
 closePicker.textContent='Done'
-randomSkin.onclick=()=>{nextSkin=null;showSelection();skinPicker.close()}
+randomSkin.onclick=()=>{nextSkin=foxSkins[Math.floor(Math.random()*foxSkins.length)];showSelection();skinPicker.close()}
 closePicker.onclick=()=>skinPicker.close()
 skinActions.append(randomSkin,closePicker)
 skinPicker.append(skinActions)
@@ -3261,7 +3364,8 @@ function draw(t){
  const pulling=flight&&holeStart!==null
  if(pulling)beginPull(1)
  for(const wreck of wrecks)drawWreck(wreck)
- for(let b of [...bots].sort((a,b)=>b.z-a.z)){
+ if(flight&&shockStart!==null)drawEncirclement()
+ else for(let b of [...bots].sort((a,b)=>b.z-a.z)){
  if(b.rex)drawRexBoss(b)
  else model(b,true,b.r/32,.2*Math.sin(t+b.phase),.15)
  let [x,y,f]=project(b.x,b.y,b.z)
@@ -3351,6 +3455,11 @@ function draw(t){
   drawPilots()
  }
  if(blast)drawBlast()
+ if(flight&&shockStart!==null){
+  const age=time-shockStart
+  c.fillStyle='rgba(0,150,255,'+fraction((age-shockBlast+.42)/.42)*fraction((shockBlast+.8-age)/.8)+')'
+  c.fillRect(0,0,W,H)
+ }
  if(flight&&!pulling&&dragonCasts.length)drawDragonCasts()
  write(rexPractice?'T-REX / BOSS PRACTICE':label().toUpperCase(),16,30,'white',Math.min(16,W/30))
  write((bots.length+queue.length+(doubleBoss&&queue.includes(3)?1:0))+' HOSTILES',16,51,'#a0badf',12)
@@ -3372,8 +3481,7 @@ function draw(t){
   c.restore()
  }
  const meteorLabel=time<meteorReady?'METEORS':(heldRock?'THROW ':'METEORS ')+(meteorLimit-meteorThrows)+'/'+meteorLimit
- if(!localOwner&&!foxSkin.dragon&&team[0]?.hp>0)write('T  '+meteorLabel+(time<meteorReady?' '+Math.ceil(meteorReady-time)+'s':''),16,72,'#8ef4ff',12)
- if((localOwner||foxSkin.dragon)&&team[0]?.hp>0){
+ if(team[0]?.hp>0){
   write(foxSkin.name.toUpperCase()+(foxSkin.dragon?' DRAGON':' KITSUNE'),16,72,foxSkin.accent,12)
   const p=team[0],items=[['Z',p.fox?'JET FORM':foxSkin.dragon?'DRAGON':'KITSUNE']]
   if(foxSkin.dragon){
@@ -3383,10 +3491,10 @@ function draw(t){
   }else{
    items.push(['E','TRIDENTS',p.tridentReady],['X','MISSILES',p.missileReady],
     ['F','CRYSTALS',p.crystalReady],['C','ACID',p.acidReady])
-   if(progress.tailLaser)items.push(['Q','NINE TAILS',p.laserReady])
+   items.push(['Q','NINE TAILS',p.laserReady])
    items.push(['G','BLACK HOLE',holeReady],['T',meteorLabel,meteorReady])
   }
-  if(localOwner)items.push(['R','SELF-DESTRUCT'])
+  items.push(['N','NEON BLAST'],['R','SELF-DESTRUCT'])
   if(p.fox||foxSkin.dragon)items.push(['V',p.focused?'CUTE FACE':'LOCK IN'])
   c.save()
   const scale=Math.min(1,W/600,H/425)
@@ -3430,20 +3538,5 @@ function frame(ms){
  draw(ms/1000)
  requestAnimationFrame(frame)
 }
-let localOwner=false
-function bootGame(){
- level=progress.last;resize();menu('home');requestAnimationFrame(frame)
-}
-function checkLocalInstall(){
- const profile=location.pathname.match(/^\/[a-z]:\/Users\/[^/]+\//i)
- if(location.protocol!=='file:'||location.host||!profile)return bootGame()
- const marker=new Image()
- marker.onload=()=>{
-  localOwner=marker.naturalWidth===9&&marker.naturalHeight===1
-  bootGame()
- }
- marker.onerror=bootGame
- marker.src=profile[0]+'AppData/Local/GalaxyRescue/solar-nine.svg'
-}
-checkLocalInstall()
+level=progress.last;resize();menu('home');requestAnimationFrame(frame)
 </script></html>
