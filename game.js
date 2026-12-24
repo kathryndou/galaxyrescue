@@ -4,38 +4,60 @@ const colors=['#60ffff','#ff78b7','#ffdf60','#7f96ff'], enemy=['#55fa85','#bc73f
 const galaxies=['Orion Drift','Ember Reach','Jade Horizon'], hues=[225,339,172]
 const controls=['wasd','arrowup arrowleft arrowdown arrowright','ijkl','-p[]'].map(s=>s.includes(' ')?s.split(' '):[...s])
 let W,H,S,sky,count=1,level=0,state,team=[],bots=[],shots=[],sparks=[],queue=[],time=0,spawn=0,keys={},stars=Array.from({length:450},()=>[Math.random(),Math.random(),Math.random()])
-const galaxy=()=>Math.floor(level/10), label=()=> (galaxy()+1)+" / "+galaxies[galaxy()]+'  /  STAGE '+(level%10+1)+' OF 10'
+const galaxy=()=>Math.floor(level/10), label=()=> (galaxy()+1)+" / "+galaxyName(galaxy())+'  /  STAGE '+(level%10+1)+' OF 10'
 const prefixes=['Nova','Vega','Lyra','Solar','Ion','Lunar','Echo','Astral','Polar','Titan']
 const suffixes=['Vale','Rift','Halo','Spire','Sea','Crown','Belt','Veil','Gate','Expanse']
 const sectors=['','Azure ','Crimson ','Golden ','Silent ','Frozen ','Emerald ','Violet ','Silver ','Eternal ']
-const galaxyCount=1000,finalLevel=galaxyCount*10-1
-while(galaxies.length<galaxyCount){
- const n=galaxies.length
- galaxies.push(sectors[Math.floor(n/100)]+prefixes[Math.floor(n/10)%10]+' '+suffixes[n%10])
- hues.push(n*137.508%360)
+const galaxyCount=100000,finalLevel=galaxyCount*10-1
+function galaxyName(n){
+ if(n<galaxies.length)return galaxies[n]
+ const region=Math.floor(n/1000)
+ return sectors[Math.floor(n/100)%10]+prefixes[Math.floor(n/10)%10]+' '+suffixes[n%10]+(region?' '+(region+1):'')
 }
-const difficulty=()=>Math.min(galaxy(),2)+Math.max(0,Math.min(galaxy(),99)-2)/50+Math.max(0,galaxy()-99)/450
+const galaxyHue=n=>hues[n]??n*137.508%360
+// Keep spawn intervals and projectile travel times positive in distant galaxies.
+const difficulty=()=>Math.min(galaxy(),2)+Math.max(0,Math.min(galaxy(),99)-2)/50+Math.max(0,Math.min(galaxy(),999)-99)/450
 const atlas=$('dialog'), saveKey='galaxy-rescue-v1'
 let progress={cleared:Array(galaxyCount).fill(0),pilots:[],last:0},persistent=true
-try{
- const data=JSON.parse(localStorage.getItem(saveKey))
- if(Array.isArray(data?.cleared)&&[100,galaxyCount].includes(data.cleared.length)&&Array.isArray(data.pilots)&&Number.isInteger(data.last)&&data.last>=0&&data.last<data.cleared.length*10){
-  progress=data
-  if(progress.cleared.length===100){
-   if(progress.last===999&&progress.cleared.every(n=>n===10))progress.last=1000
-   progress.cleared.push(...Array(galaxyCount-100).fill(0))
+function readProgress(raw){
+ const data=JSON.parse(raw)
+ if(!Array.isArray(data?.cleared)||!data.cleared.length||data.cleared.length>galaxyCount||
+    !data.cleared.every(n=>Number.isInteger(n)&&n>=0&&n<=10)||
+    !Array.isArray(data.pilots)||data.pilots.length>4||
+    !Number.isInteger(data.last)||data.last<0||data.last>finalLevel)throw Error('Invalid campaign')
+ for(const p of data.pilots){
+  if(p==null)continue
+  if(typeof p!=='object'||Array.isArray(p)||
+     ![p.score??0,p.cash??0].every(n=>Number.isSafeInteger(n)&&n>=0)||
+     (p.picks!=null&&(typeof p.picks!=='object'||!Object.values(p.picks).every(v=>typeof v==='string'))))
+   throw Error('Invalid pilot')
+  if(p.animal){
+   p.picks={[Math.floor(data.last/10)]:p.animal}
+   delete p.animal
   }
  }
+ const size=data.cleared.length
+ data.cleared.length=galaxyCount
+ data.cleared.fill(0,size)
+ return data
+}
+try{
+ const raw=localStorage.getItem(saveKey)
+ if(raw!==null)progress=readProgress(raw)
 }catch{persistent=false}
 function furthestStage(){
  const i=progress.cleared.findIndex(n=>n!==10)
  return i<0?finalLevel:i*10+progress.cleared[i]
 }
-// Keep out-of-order clears from older saves, but resume within the unlocked campaign.
-progress.last=Math.min(progress.last,furthestStage())
+// Replaying an earlier stage never moves the campaign checkpoint backwards.
+progress.last=furthestStage()
+count=[1,2,3,4].includes(progress.players)?progress.players:1
 function save(){
- try{localStorage.setItem(saveKey,JSON.stringify(progress))}
- catch{persistent=false}
+ progress.players=count
+ try{
+  localStorage.setItem(saveKey,JSON.stringify(progress))
+  persistent=true
+ }catch{persistent=false}
 }
 // Procedural soundtrack and effects. Start audio on a user gesture.
 let audio,mix,hiss,beatAt=0,stepIndex=0,track='',lastPew=-1,lastRush=-1
@@ -131,11 +153,6 @@ function soundtrack(){
 }
 const upgrades=['gun','defense','speed']
 const maxLevel=1000,upgradePrice=500
-for(const pilot of progress.pilots){
- if(!pilot?.animal)continue
- pilot.picks={[Math.floor(progress.last/10)]:pilot.animal}
- delete pilot.animal
-}
 function bank(pilots=team){
  for(const {i,gun,defense,speed,cash,score,picks,unlocked} of pilots)
   progress.pilots[i]={gun,defense,speed,cash,score,picks,unlocked}
@@ -375,16 +392,19 @@ function openMap(){
  if(rexPractice)return
  if(atlas.open||raceMode()||arenaMode()||state==='cinema')return
  keys={}
- const grid=$('#grid')
- grid.replaceChildren()
+ const grid=$('#grid'),jump=$('#jump'),pageSize=100
+ let first=0,selected=galaxy()
+ jump.max=galaxyCount
  const unlocked=Math.floor(furthestStage()/10)
  $('#note').textContent='Beat the stage 10 boss to unlock the next galaxy. '+(state==='play'||state==='pause'?'Travel restarts the selected stage. Unfinished stage points will be lost. ':'')+(persistent?'Progress saves in this browser.':'Saving unavailable. Progress lasts until you close this page.')
  function select(i){
  if(i>unlocked)return
  const done=progress.cleared[i]
  grid.querySelector('.active')?.classList.remove('active')
- grid.children[i].classList.add('active')
- $('#destination').textContent=(i+1)+' / '+galaxies[i]
+ selected=i
+ jump.value=i+1
+ grid.children[i-first].classList.add('active')
+ $('#destination').textContent=(i+1)+' / '+galaxyName(i)
  const stages=$('#stages')
  stages.replaceChildren()
  for(let j=0;j<10;j++){
@@ -396,17 +416,37 @@ function openMap(){
  stages.append(b)
  }
  }
- galaxies.forEach((name,i)=>{
- const b=document.createElement('button')
- b.disabled=i>unlocked
- b.innerHTML='<span>'+(i+1)+' / '+name+'</span><small>'+(b.disabled?'Locked':progress.cleared[i]===10?'Cleared':progress.cleared[i]+' of 10')+'</small>'
- b.style.borderLeft='4px solid hsl('+hues[i]+',90%,65%)'
- b.onclick=()=>select(i)
- grid.append(b)
- })
- select(galaxy())
+ function showPage(index){
+  first=Math.floor(index/pageSize)*pageSize
+  const end=Math.min(first+pageSize,galaxyCount)
+  grid.replaceChildren()
+  $('#prevPage').disabled=first===0
+  $('#nextPage').disabled=end===galaxyCount
+  $('#range').textContent=(first+1)+' - '+end+' of '+galaxyCount
+  for(let i=first;i<end;i++){
+   const b=document.createElement('button')
+   b.disabled=i>unlocked
+   b.innerHTML='<span>'+(i+1)+' / '+galaxyName(i)+'</span><small>'+(b.disabled?'Locked':progress.cleared[i]===10?'Cleared':progress.cleared[i]+' of 10')+'</small>'
+   b.style.borderLeft='4px solid hsl('+galaxyHue(i)+',90%,65%)'
+   b.onclick=()=>select(i)
+   if(i===selected)b.className='active'
+   grid.append(b)
+  }
+  jump.value=index+1
+  if(index<=unlocked)select(index)
+  else{
+   $('#destination').textContent=(index+1)+' / '+galaxyName(index)+' (Locked)'
+   $('#stages').replaceChildren()
+   grid.children[index-first].style.outline='2px solid #8ef4ff'
+  }
+  grid.children[index-first].scrollIntoView({block:'center'})
+ }
+ $('#prevPage').onclick=()=>showPage(first-pageSize)
+ $('#nextPage').onclick=()=>showPage(first+pageSize)
+ $('#latest').onclick=()=>showPage(unlocked)
+ $('#travel').onsubmit=e=>{e.preventDefault();showPage(jump.valueAsNumber-1)}
  atlas.showModal()
- grid.children[galaxy()].scrollIntoView({block:'center'})
+ showPage(galaxy())
 }
 $('#close').onclick=()=>atlas.close()
 $('#map').onclick=openMap
@@ -419,7 +459,7 @@ function resize(){
  skyKey=key
  W=canvas.width=innerWidth;H=canvas.height=innerHeight;S=Math.min(W/1040,H/640)
  sky=document.createElement('canvas');sky.width=W;sky.height=H
- const g=sky.getContext('2d'),h=hues[galaxy()]
+ const g=sky.getContext('2d'),h=galaxyHue(galaxy())
  let seed=galaxy()+3157
  const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296)
  const field=Float32Array.from({length:65536},random)
@@ -786,13 +826,14 @@ function equipment(panel,p,buy){
  }
 }
 function menu(mode){
- if(mode==='home')rexPractice=false
+ if(mode!=='home')showPickerOnHome=true
+ if(mode==='home'){level=progress.last;rexPractice=false;foxSkin=foxSkins[0]}
  $('#go').hidden=false
  $('#map').hidden=true;state=mode;keys={};$('main').hidden=false;$('#pause').hidden=true
  let home=mode==='home',shop=mode==='shop',dead=mode==='dead',win=mode==='win'
- $('#tag').textContent=home?'✦   1,000 galaxies   /   10,000 stages':label()
+ $('#tag').textContent=home?'✦   100,000 galaxies   /   1,000,000 stages':label()
  $('h1').innerHTML=home?'GALAXY<br><em>RESCUE</em>':shop?'STAGE <em>CLEAR</em>':dead?'SQUAD<br><em>DOWN</em>':win?'GALAXY<br><em>SAVED</em>':'PAUSED'
- $('#info').innerHTML=home?'Steer your jet to line up shots. Both forms fire bullets automatically. Special attacks recharge in 8 seconds.<br>Dodge incoming fire and destroy each galaxy’s boss.':shop?'All jets repaired. Spend 500 points per upgrade.<br>Gun adds barrels up to five, then increases damage. Defense reduces incoming damage.':win?'Final boss defeated! Explore the galaxy map to revisit any sector.':dead?'Retry with your squad’s points and upgrades from the start of this stage.':'Steer with WASD, arrows, IJKL or - P [ ]. Press Esc to resume.'
+ $('#info').innerHTML=home?'Steer your jet to line up shots. Both forms fire bullets automatically. Special attacks recharge in 8 seconds.<br>Hold T to grab a meteor. Steer to aim and release T to throw it. After 10 throws, wait 8 seconds.':shop?'All jets repaired. Spend 500 points per upgrade.<br>Gun adds barrels up to five, then increases damage. Defense reduces incoming damage.':win?'Final boss defeated! Explore the galaxy map to revisit any sector.':dead?'Retry with your squad’s points and upgrades from the start of this stage.':'Steer with WASD, arrows, IJKL or - P [ ]. Press Esc to resume.'
  const results=mode==='results'
  $('main [onclick]').hidden=raceMode()
  if(raceMode()){
@@ -805,11 +846,13 @@ function menu(mode){
  function button(title,fn,active=false){
  let b=document.createElement('button');b.textContent=title;b.onclick=fn;b.className=active?'active':'';panel.append(b);return b}
  if(home){
+ $('#tag').textContent=(persistent?'Checkpoint | ':'Saving unavailable | ')+label()
+ button('Choose skin',openSkinPicker)
  button('Galaxy race',startRace)
  panel.insertAdjacentHTML('beforeend','<small>Auto throttle · ' + count + ' local / ' + (10-count) + ' bots / Fly through rings to boost</small>')
  button('PvP arena · '+Math.max(2,count)+' players',startArena)
  panel.insertAdjacentHTML('beforeend','<small>Local PvP · Dodge auto-fire and stay inside the shrinking ring</small><small>Local players · PvP requires at least 2</small>')
- for(let i=1;i<=4;i++)button(i,()=>{count=i;menu(mode)},count===i)
+ for(let i=1;i<=4;i++)button(i,()=>{count=i;save();menu(mode)},count===i)
  panel.insertAdjacentHTML('beforeend','<small>'+['P1 WASD','P2 Arrows','P3 IJKL','P4 - P [ ]'].slice(0,count).join(' · ')+'  /  Gamepads supported</small>')
  team=loadTeam()
  button('Change animal',()=>chooseAnimals(mode))
@@ -851,7 +894,7 @@ function menu(mode){
  if(shop||dead||mode==='pause')button('Change animal',()=>chooseAnimals(mode))
  if(!win)button('Quit to title',()=>{level=progress.last;resize();menu('home')})
  }
- $('#go').textContent=(results?'Race again':home?'Launch '+(galaxy()+1)+' / Stage '+(level%10+1):shop?(level%10===9?'Next galaxy':'Next stage'):dead?'Retry stage':win?'Return to title':'Resume')+'   →'
+ $('#go').textContent=(results?'Race again':home?(level?'Continue ':'Launch ')+(galaxy()+1)+' / Stage '+(level%10+1):shop?(level%10===9?'Next galaxy':'Next stage'):dead?'Retry stage':win?'Return to title':'Resume')+'   →'
  $('#go').onclick=()=>{
  if(results)return startRace()
  if(mode==='pit')return resumeRace()
@@ -863,15 +906,297 @@ function menu(mode){
  }
 }
 let checkpoint,blast,acidSplash,rexBoss=false,doubleBoss=false,bossArrival=null
-let shockStart=null
-const shockCharge=1.8,shockBlast=3
-const blueScreen=document.createElement('div')
-blueScreen.style.cssText='position:fixed;inset:0;background:radial-gradient(ellipse closest-corner,#fff 0%,#edffff 35%,#bfffff 75%,#56faff 100%);pointer-events:none;z-index:9999;opacity:0'
-document.body.append(blueScreen)
 let fruits=[],nextFruit=0
+const meteorHP=3
+const meteorLimit=10
+let meteors=[],heldRock=null,nextRock=0,meteorThrows=0,meteorReady=0
+function spawnMeteor(initial=false){
+ const side=Math.random()<.5?1:-1
+ meteors.push({
+  x:initial?Math.random()*900-450:-side*560,y:Math.random()*480-240,z:0,
+  vx:side*(80+Math.random()*85),vy:Math.random()*95-47.5,
+  hp:meteorHP,r:12+Math.random()*9,spin:Math.random()*6
+ })
+}
+function meteorTarget(){
+ const p=team[0]
+ let best=null,distance=Infinity
+ for(const b of bots){
+  if(b.hp<=0)continue
+  const f=800/(800+b.z)
+  const d=Math.hypot(b.x*f-p.x,b.y*f-p.y)
+  if(d<distance){best=b;distance=d}
+ }
+ return best
+}
+function grabMeteor(){
+ const p=team[0]
+ if(time<meteorReady||heldRock||p.hp<=0||blast||holeStart!==null)return
+ let distance=Infinity
+ for(const m of meteors){
+  if(m.thrown)continue
+  const d=Math.hypot(m.x-p.x,m.y-p.y)
+  if(d<distance){heldRock=m;distance=d}
+ }
+ if(heldRock)swoosh()
+}
+function releaseMeteor(){
+ const m=heldRock
+ heldRock=null
+ if(!m||state!=='play'||atlas.open||team[0].hp<=0||blast||holeStart!==null)return
+ m.thrown=true
+ if(++meteorThrows===meteorLimit){
+  meteorThrows=0
+  meteorReady=time+attackCooldown
+ }
+ m.target=meteorTarget()
+ m.until=time+.42
+ swoosh()
+}
+function hitMeteor(from,shot){
+ // Friendly fire only hits loose rocks. Enemy shots can break a held shield.
+ const targets=shot.p?meteors.filter(m=>m!==heldRock&&!m.thrown):meteors
+ const m=firstContact(from,shot,6,targets)
+ if(!m)return false
+ if(--m.hp===0){
+  if(m===heldRock)heldRock=null
+  meteors.splice(meteors.indexOf(m),1)
+  burst(m,'#ff9142')
+ }
+ return true
+}
+function updateMeteors(dt){
+ const p=team[0]
+ if(p.hp<=0)heldRock=null
+ meteors=meteors.filter(m=>{
+  m.spin+=dt*(m.thrown?13:2)
+  if(m===heldRock){
+   const pull=1-Math.exp(-12*dt)
+   m.x+=(p.x-m.x)*pull
+   m.y+=(p.y+(p.y<-160?85:-85)-m.y)*pull
+  }else if(m.thrown){
+   if(!m.target?.hp)m.target=meteorTarget()
+   const b=m.target
+   const u=dt/Math.max(dt,m.until-time+dt)
+   m.x+=((b?.x??p.x)-m.x)*u
+   m.y+=((b?.y??p.y)-m.y)*u
+   m.z+=((b?.z??1850)-m.z)*u
+   if(time>=m.until){
+    burst(m,foxSkin.accent)
+    if(b)damageBot(b,p,b.k===3?b.max*.1:b.max,undefined,true,1)
+    return false
+   }
+  }else{
+   m.x+=m.vx*dt;m.y+=m.vy*dt
+   if(Math.abs(m.y)>265&&m.y*m.vy>0)m.vy*=-1
+   if(Math.abs(m.x)>565)return false
+  }
+  return true
+ })
+ if(meteors.length<5&&time>=nextRock){
+  spawnMeteor()
+  nextRock=time+.65
+ }
+}
+function drawMeteors(){
+ for(const m of meteors){
+  const [x,y,f]=project(m.x,m.y,m.z)
+  const held=m===heldRock
+  if(held){
+   beam(project(team[0].x,team[0].y,0),[x,y],foxColor('#bb69ff'),3)
+   const b=meteorTarget()
+   if(b){
+    const [tx,ty,k]=project(b.x,b.y,b.z)
+    sceneRing(tx,ty,Math.min(72*S,b.r*k+10*S),foxColor('#7fffff'),3*S)
+   }
+  }
+  if(m.hp<meteorHP){
+   const w=2*m.r*f,top=y-1.6*m.r*f
+   c.fillStyle='#251724';c.fillRect(x-w/2,top,w,4*S)
+   c.fillStyle=m.hp===1?'#ff5454':'#ffbd58'
+   c.fillRect(x-w/2,top,w*m.hp/meteorHP,4*S)
+  }
+  c.save();c.translate(x,y);c.scale(f*m.r,f*m.r)
+  if(!held){
+   c.save()
+   c.rotate(m.thrown?Math.atan2((m.target?.y??team[0].y)-m.y,(m.target?.x??team[0].x)-m.x):Math.atan2(m.vy,m.vx))
+   const tail=m.thrown?6:3
+   const fire=c.createLinearGradient(-tail,0,0,0)
+   fire.addColorStop(0,m.thrown?foxSkin.accent+'00':'#ff351000');fire.addColorStop(1,m.thrown?foxSkin.accent:'#ffae42')
+   polygon([[-tail,0],[0,-.8],[0,.8]],fire)
+   c.restore()
+  }
+  c.rotate(m.spin)
+  c.shadowColor=held?foxColor('#aa68ff'):m.thrown?foxSkin.accent:'#ff7324';c.shadowBlur=held?24:10
+  polygon([[-1,-.3],[-.46,-1],[.39,-.88],[.94,-.28],[.76,.58],[.08,1],[-.8,.62]],'#613b3e')
+  c.shadowBlur=0
+  polygon([[-1,-.3],[-.46,-1],[.39,-.88],[.05,-.34],[-.65,.12]],'#d39068')
+  polygon([[.05,-.34],[.94,-.28],[.76,.58],[.1,.76],[-.2,.2]],'#392837')
+  polygon([[-.8,.62],[-.25,.09],[-.3,-.45],[-.12,.05],[.42,.34],[-.24,.24]],'#ffbd58')
+  if(held)sceneRing(0,0,1.35+.1*Math.sin(time*9),foxColor('#9bffff'),.12)
+  c.restore()
+ }
+}
+const dragonPowers={q:'FIRE BREATH',x:'CLAW REND',c:'ICE SPIKES',f:'TAIL LASH',e:'LIGHTNING',g:'BLACK HOLE',t:'METEOR STORM'}
+let dragonCasts=[],dragonReady={}
+function dragonHit(b){
+ if(b.hp<=0)return
+ if(b.k===3)damageBot(b,team[0],b.max*.1,undefined,false,1)
+ else destroyBot(b,team[0])
+}
+function castDragon(key){
+ const p=team[0]
+ if(p.hp<=0||blast||holeStart!==null||time<dragonReady[key])return
+ if(key==='g'){
+  if(dragonCasts.some(cast=>!cast.hit))return
+  openBlackHole()
+  return
+ }
+ const targets=bots.filter(b=>b.hp>0)
+ if(!targets.length)return
+ dragonReady[key]=time+attackCooldown
+ const delay={q:.32,x:.18,c:.38,f:.34,e:.24,t:.55}[key]
+ dragonCasts.push({key,start:time,delay,targets,hit:false})
+ swoosh()
+}
+function updateDragonCasts(){
+ dragonCasts=dragonCasts.filter(cast=>{
+  const age=time-cast.start
+  if(!cast.hit&&age>=cast.delay){
+   cast.hit=true
+   for(const b of cast.targets)dragonHit(b)
+   if(audio&&!progress.muted)synth('noise',audio.currentTime,.24,2200,65,.35)
+  }
+  return age<cast.delay+.25
+ })
+}
+function drawDragonCasts(){
+ const p=team[0],color=foxSkin.accent
+ const [px,py]=project(p.x,p.y,0)
+ for(const {key,start,delay,targets} of dragonCasts){
+  const age=time-start,u=fraction(age/delay)
+  c.save()
+  c.globalAlpha=1-fraction((age-delay)/.25)
+  for(const b of targets){
+   const [x,y]=project(b.x,b.y,b.z)
+   const r=(b.k===3?100:46)*S
+   if(key==='q'){
+    const mouth=py+(p.fox?54:22)*S
+    const tx=px+(x-px)*u,ty=mouth+(y-mouth)*u
+    const a=Math.atan2(ty-mouth,tx-px)
+    const dx=Math.sin(a)*r*u,dy=-Math.cos(a)*r*u
+    polygon([[px,mouth],[tx+dx,ty+dy],[tx-dx,ty-dy]],color+'88')
+    beam([px,mouth],[tx,ty],color,12)
+    spiritGlow(tx,ty,r*1.4)
+   }else if(key==='x'){
+    for(const d of [-.45,0,.45]){
+     const ax=x+(d-1)*r,ay=y+(.8+d)*r
+     beam([ax,ay],[ax+2*r*u,ay-1.8*r*u],color,7)
+    }
+   }else if(key==='c'){
+    for(let i=-2;i<=2;i++){
+     const bx=x+i*r*.32,by=y+r
+     const tx=bx+i*.22*r*u,ty=by-r*u*(2.5-.35*Math.abs(i))
+     polygon([[bx-.26*r,by],[tx,ty],[bx+.26*r,by]],color)
+     polygon([[bx,by],[tx,ty],[bx+.18*r,by]],'#efffff')
+    }
+   }else if(key==='f'){
+    const tip=p.tips[0]||p
+    const [sx,sy]=project(tip.x,tip.y,0)
+    for(const [width,ink] of [[14,color],[4,'#fff']]){
+     c.beginPath();c.moveTo(sx,sy)
+     c.quadraticCurveTo(sx+(x-sx)*u+125*S*u,sy-125*S*u,sx+(x-sx)*u,sy+(y-sy)*u)
+     c.strokeStyle=ink;c.lineWidth=width*S;c.stroke()
+    }
+   }else if(key==='e'){
+    let last=[x,0]
+    for(let i=1;i<=12;i++){
+     const end=[x+(i===12?0:Math.sin(i*73+Math.floor(age*25))*r*.58),y*i*u/12]
+     beam(last,end,color,5)
+     last=end
+    }
+   }else if(key==='t'){
+    const mx=x+(1-u)*W*.32,my=y-(1-u)*H
+    beam([mx,my],[mx+65*S,my-115*S],color,22)
+    light(mx,my,r*.56,color);light(mx,my,r*.41,'#392137')
+    polygon([[mx-r*.3,my],[mx,my-r*.35],[mx+r*.22,my-r*.2]],'#ffba74')
+   }
+   if(u===1)sceneRing(x,y,r*(.4+4*(age-delay)),color,4*S)
+  }
+  c.restore()
+ }
+}
+let holeStart=null,holeReady=0,holeSpent=false
+const pullDuration=1.45,holeDuration=1.9
+function openBlackHole(){
+ const p=team[0]
+ if(p.hp<=0||blast||time<holeReady)return
+ heldRock=null
+ holeStart=time
+ holeSpent=false
+ holeReady=time+attackCooldown
+ p.volley=null
+ for(const pilot of team)pilot.mouthLaser=null
+ swoosh()
+ if(audio&&!progress.muted)synth('sine',audio.currentTime,holeDuration,230,30,.48)
+}
+function advanceBlackHole(dt){
+ const age=time-holeStart
+ if(bossArrival!==null)bossArrival+=dt
+ if(age>=pullDuration&&!holeSpent){
+  holeSpent=true
+  for(const b of bots)if(b.hp>0){
+   if(foxSkin.dragon&&b.k===3){dragonHit(b);continue}
+   team[0].cash+=points[b.k]
+   team[0].score+=points[b.k]
+  }
+  meteors=[]
+  bots=bots.filter(b=>foxSkin.dragon&&b.k===3&&b.hp>0)
+  shots=[];fruits=[];sparks=[];wrecks=[];acidSplash=null
+ }
+ if(age>=holeDuration){
+  holeStart=null
+  if(!bots.length&&!queue.length)clearStage()
+ }
+}
+const foxSkins=[
+ {name:'Galaxy',accent:'#60ffff'},
+ {name:'Empereon',accent:'#ff630e',fur:'#ffffff',trim:'#ff5100',mantle:'#fff8f4',
+  shades:['#321710','#863318','#cd4108','#ff5100','#ff7919','#ffbb89','#ffffff'],jewel:'#ff4300'},
+ {name:'Normal',accent:'#00faff',fur:'#074aff',trim:'#00eaff',tail:'#008aff',
+  shades:['#040d48','#001fb8','#003fff','#007aff','#00cfff','#00ffff','#caffff'],jewel:'#00ffef'}
+]
+foxSkins.push({...foxSkins[0],dragon:true},{...foxSkins[1],dragon:true},{
+ name:'Normal',dragon:true,accent:'#42ff94',fur:'#00985c',trim:'#ffde46',tail:'#00bd78',
+ shades:['#041e24','#004539','#00784a','#00bf66','#20f581','#ffdf54','#ecfff0'],jewel:'#ffb42e'
+})
+let foxSkin=foxSkins[0],nextSkin=null
+for(const skin of foxSkins)skin.paint=new Map()
+function chooseFoxSkin(){
+ team[0].customJet=!!nextSkin
+ foxSkin=nextSkin??(localOwner?foxSkins[Math.floor(Math.random()*foxSkins.length)]:foxSkins[0])
+ nextSkin=null
+}
+// Map the original Galaxy artwork onto the active palette, preserving alpha and contrast.
+function foxColor(hex){
+ if(!foxSkin.shades)return hex
+ const foxPaint=foxSkin.paint
+ if(foxPaint.has(hex))return foxPaint.get(hex)
+ const rgb=parseInt(hex.slice(1,7),16)
+ const r=rgb>>16,g=(rgb>>8)&255,b=rgb&255
+ const value=(Math.max(r,g,b)+Math.min(r,g,b))/2
+ const shade=value<35?0:value<65?1:value<92?2:value<119?3:value<150?4:value<201?5:6
+ const color=(r>140&&b>160&&g<135?foxSkin.jewel:foxSkin.shades[shade])+hex.slice(7)
+ foxPaint.set(hex,color)
+ return color
+}
 function start(){
- shockStart=null
- $('#map').textContent=localOwner?'Map':'Map [G]'
+ chooseFoxSkin()
+ dragonReady={};dragonCasts=[]
+ meteors=[];heldRock=null;nextRock=0;meteorThrows=meteorReady=0
+ for(let i=0;i<5;i++)spawnMeteor(true)
+ holeStart=null;holeReady=0
+ $('#map').textContent=(localOwner||foxSkin.dragon)?'Map':'Map [G]'
  wrecks=[]
  fruits=[];nextFruit=5
  team[0].chewStart=-Infinity
@@ -880,7 +1205,7 @@ function start(){
  doubleBoss=level%10===9&&Math.random()<.2
  bossArrival=null
  blast=acidSplash=null
- if(!rexPractice){progress.last=level;save()}
+ if(!rexPractice){progress.last=furthestStage();save()}
  resize();time=spawn=0;bots=[];shots=[];sparks=[];queue=[]
  team[0].laserReady=0;team[0].acidReady=0;team[0].crystalReady=0;team[0].volley=null
  team[0].missileReady=0;team[0].tridentReady=0;team[0].tips=[];team[0].fox=false
@@ -908,32 +1233,33 @@ function pause(){
 $('#pause').onclick=pause
 onblur=()=>{keys={};if(state==='play'||state==='race'||state==='arena')pause()}
 onkeydown=e=>{
- if(e.target.matches?.('input,select')||atlas.open)return
+ if(e.target.matches?.('input,select')||atlas.open||skinPicker.open)return
  const key=e.key.toLowerCase()
  if(state==='cinema'&&key!=='m'){
   if(!e.repeat&&key==='escape')finishScene()
   return
  }
- if(state==='play'&&shockStart!==null&&key!=='escape'&&key!=='m')return
- if(!e.repeat&&key==='q')return fireTails()
- if(state==='play'&&!e.ctrlKey&&!e.altKey&&!e.metaKey){
-  if(key==='g'&&localOwner){
-   const p=team[0]
-   if(e.repeat||p.hp<=0||blast)return
-   shockStart=time
-   surroundPilot()
-   p.x=p.y=p.bank=0
-   if(!p.fox){p.fox=true;p.shift=time;p.tips=[]}
-   p.flash=0
-   bossArrival=null
-   shots=[]
-   swoosh()
+ if(state==='play'&&(localOwner||foxSkin.dragon)&&!e.ctrlKey&&!e.altKey&&!e.metaKey){
+  if(foxSkin.dragon&&Object.hasOwn(dragonPowers,key)){
+   if(!e.repeat)castDragon(key)
    return
   }
-  if((key==='v'||key==='t')&&localOwner&&team[0].hp>0){
+  if(key==='g'){
+   if(!e.repeat)openBlackHole()
+   return
+  }
+  if(holeStart!==null&&key!=='escape'&&key!=='m')return
+ }
+ if(!e.repeat&&key==='q')return fireTails()
+ if(state==='play'&&!e.ctrlKey&&!e.altKey&&!e.metaKey){
+  if(key==='t'){
+   if(!e.repeat)grabMeteor()
+   return
+  }
+  if(key==='v'&&(localOwner||foxSkin.dragon)&&team[0].hp>0){
    const p=team[0]
    if(e.repeat)return
-   if(key==='v')p.focused=!p.focused
+   p.focused=!p.focused
    if(p.focused)p.lockSpeech=time
    return
   }
@@ -950,10 +1276,10 @@ onkeydown=e=>{
  if(!e.repeat&&key==='c'&&!e.ctrlKey&&!e.metaKey&&!e.altKey)return fireAcid()
  if(!e.repeat&&key==='x'&&!e.ctrlKey&&!e.metaKey)return fireVolley('missile')
  if(!e.repeat&&key==='e'&&!e.ctrlKey&&!e.metaKey&&!e.altKey)return fireVolley('trident')
- if(!e.repeat&&key==='z'&&!e.ctrlKey&&!e.metaKey&&localOwner&&state==='play'&&team[0].hp>0){
+ if(!e.repeat&&key==='z'&&!e.ctrlKey&&!e.metaKey&&(localOwner||foxSkin.dragon)&&state==='play'&&team[0].hp>0){
   const p=team[0]
   p.fox=!p.fox;p.shift=time;p.tips=[];p.pickupParts=[]
-  burst(p,'#26baff');swoosh()
+  burst(p,foxColor('#26baff'));swoosh()
   return
  }
  if(!e.repeat&&key==='r'&&!e.ctrlKey&&!e.altKey&&!e.metaKey)return selfDestruct()
@@ -962,7 +1288,11 @@ onkeydown=e=>{
  keys[key]=1
  if(!e.repeat&&key==='escape')pause()
 }
-onkeyup=e=>delete keys[e.key.toLowerCase()]
+onkeyup=e=>{
+ const key=e.key.toLowerCase()
+ delete keys[key]
+ if(key==='t'&&!foxSkin.dragon)releaseMeteor()
+}
 const clamp=(v,n)=>Math.max(-n,Math.min(n,v))
 function burst(o,color){
  const size=o.k===3?2.5:1
@@ -977,7 +1307,8 @@ function burst(o,color){
   synth('sine',audio.currentTime,.25*size,130,35,.3)
  }
 }
-const campaignHealth=100
+const enemyHealthMultiplier=1.2,enemyDamageMultiplier=1.2
+const campaignHealth=100,fruitHealing=20
 const foxFireBoost=1.25
 const shotDamage=(b,p)=>localOwner&&p.i===0?250_000_000:(b.k===3?100:1)
 function kitsuneSpecial(b,p,volley){
@@ -1006,7 +1337,7 @@ function destroyBot(b,p){
 }
 const pilotHitRadius=45,rayRadius=85
 function hitPilot(p,amount){
- p.hp=Math.max(0,p.hp-amount*(1-p.animal.stats[2]/100)/(1+.25*(p.defense-1)))
+ p.hp=Math.max(0,p.hp-amount*enemyDamageMultiplier*(1-p.animal.stats[2]/100)/(1+.25*(p.defense-1)))
  p.flash=.18;burst(p,colors[p.i])
 }
 function selfDestruct(){
@@ -1016,7 +1347,7 @@ function selfDestruct(){
  shots=[]
  for(const pilot of team)if(pilot.hp>0){
   pilot.hp=0
-  burst(pilot,colors[pilot.i])
+  burst(pilot,pilot.i===0?foxSkin.accent:colors[pilot.i])
  }
  if(audio&&!progress.muted){
   synth('noise',audio.currentTime,.8,4400,60,.8)
@@ -1031,10 +1362,10 @@ function fireMouthLaser(p){
  p.mouthLaser={start:time}
 }
 // Sweep the entire path between ticks so fast attacks cannot skip a target.
-function firstContact(from,to,radius){
+function firstContact(from,to,radius,targets=bots){
  const dx=to.x-from.x,dy=to.y-from.y,dz=to.z-from.z
  let first=null,nearest=Infinity
- for(const b of bots){
+ for(const b of targets){
   if(b.hp<=0)continue
   // A large boss is wide, but its collision volume should not reach the pilot.
   const depth=(b.r+radius)/(Math.min(b.r,90)+radius)
@@ -1079,6 +1410,15 @@ function fireAcid(){
  acidSplash={x:p.x,y:p.y,start:time}
  shots.push({p,acid:true,x:p.x,y:p.y,z:0,vx:0,vy:0,vz:1250})
  swoosh()
+}
+const haloRadius=u=>45+290*(1-(1-u)**3)
+function dragonPulse(b,p){
+ const age=time-p.shift
+ if(!p.fox||p.hp<=0||age>=.65||b.lastPulse===p.shift)return
+ const f=800/(800+b.z)
+ if(Math.hypot(b.x*f-p.x,b.y*f-p.y)>haloRadius(age/.65)+b.r*f)return
+ b.lastPulse=p.shift
+ damageBot(b,p,b.max*(b.k===3 ? .01 : .1),undefined,false,1)
 }
 function tailBurn(b,p){
  if(!p.fox||p.hp<=0||time<b.burnReady)return
@@ -1129,7 +1469,7 @@ function flyVolley(s){
  }
  const hit=firstContact(from,s,crystal?18:trident?13:7)
  if(!hit)return t<1
- burst(s,trident?'#ffe187':'#43cfff')
+ burst(s,trident?foxColor('#ffe187'):foxColor('#43cfff'))
  kitsuneSpecial(hit,s.p,s.volley)
  return false
 }
@@ -1238,38 +1578,8 @@ function bossAttack(b,dt){
  if(time>a.impact+.65){b.smash=null;b.nextSmash=false;b.charge=.65}
 }
 function spawnEnemy(k){
- let hp=[550_000_000,1_100_000_000,5_500_000_000][k]
+ const hp=enemyHealthMultiplier*[550_000_000,1_100_000_000,5_500_000_000][k]
  bots.push({k,hp,max:hp,r:29+k*6,x:0,y:0,z:1700,base:Math.random()*700-350,row:Math.random()*340-170,phase:Math.random()*7,cd:.15,flash:0})
-}
-function surroundPilot(){
- const active=bots.length
- for(const k of queue){
-  if(k===3)spawnBosses()
-  else spawnEnemy(k)
- }
- queue=[]
- bots.forEach((b,i)=>{
-  b.incoming=i>=active
-  b.originX=b.x;b.originY=b.y
- })
- bots.sort((a,b)=>Number(b.k===3)-Number(a.k===3))
- const inner=Math.min(14,bots.length)
- const ranks=Math.ceil((bots.length-inner)/32)
- bots.forEach((b,i)=>{
-  const rank=i<inner?0:1+Math.floor((i-inner)/32)
-  const first=rank?inner+(rank-1)*32:0
-  const n=rank?Math.min(32,bots.length-first):inner
-  const angle=2*Math.PI*((i-first)/n+rank*.037)
-  const radius=207+rank*92/Math.max(1,ranks)
-  const depth=1+b.z/800
-  b.rank=rank;b.angle=angle
-  b.targetX=Math.cos(angle)*radius*depth
-  b.targetY=Math.sin(angle)*radius*depth
-  if(b.incoming){
-   b.originX=b.targetX*5
-   b.originY=b.targetY*5
-  }
- })
 }
 function bossWave(){
  if(bossArrival===null){
@@ -1284,7 +1594,7 @@ function bossWave(){
 }
 function spawnBosses(){
  for(const side of doubleBoss?[-1,1]:[0]){
-  const hp=3_000_000_000_000
+  const hp=enemyHealthMultiplier*3_000_000_000_000
   bots.push({k:3,hp,max:hp,rex:side?side===1:rexBoss,side,
    r:side?310:558,charge:side===1?1.8:.5,x:side*315,y:0,z:1700,
    base:side*315,row:0,phase:Math.random()*7,cd:1,flash:0})
@@ -1310,7 +1620,7 @@ function updateFruit(){
   if(time-f.start>=12)return false
   const p=team.find(p=>p.hp>0&&p.hp<campaignHealth&&touchesFruit(p,f))
   if(p){
-   f.heal=Math.min(5,campaignHealth-p.hp)
+   f.heal=Math.min(fruitHealing,campaignHealth-p.hp)
    p.hp+=f.heal
    f.eaten=time
    if(p.fox)p.chewStart=time
@@ -1320,29 +1630,10 @@ function updateFruit(){
  })
 }
 function tick(dt){
- const previousTime=time
  time+=dt
+ if(holeStart!==null)return advanceBlackHole(dt)
+ if(dragonCasts.length)updateDragonCasts()
  if(wrecks.length)wrecks=wrecks.filter(w=>time-w.start<breakDuration)
- if(shockStart!==null){
-  const age=time-shockStart
-  for(const b of bots){
-   const u=1-(1-fraction((age-b.rank*.055)/1.35))**3
-   b.x=b.originX+(b.targetX-b.originX)*u
-   b.y=b.originY+(b.targetY-b.originY)*u
-  }
-  updateSparks(dt)
-  if(time>=shockStart+shockBlast&&previousTime<shockStart+shockBlast){
-   for(const b of bots)if(b.hp>0)destroyBot(b,team[0])
-   bots=[];queue=[]
-   for(const p of team.slice(1))if(p.hp>0){
-    p.hp=0
-    burst(p,colors[p.i])
-   }
-   if(audio&&!progress.muted)synth('noise',audio.currentTime,.8,4400,60,.8)
-  }
-  if(age>=shockBlast+.8){shockStart=null;clearStage()}
-  return
- }
  if(blast){
   const radius=blastRadius()
   const [x,y]=project(blast.x,blast.y,0)
@@ -1389,15 +1680,17 @@ function tick(dt){
  const barrels=Math.min(p.gun,5),volley=new Map()
  for(let j=0;j<barrels;j++){
   const power=Math.floor(p.gun/barrels)+(j<p.gun%barrels?1:0)
-  shots.push({p,power:p.fox?power*foxFireBoost:power,volley,x:p.x+(j-(barrels-1)/2)*16,y:p.y,z:0,vx:0,vy:0,vz:1520*(1+p.animal.stats[3]/100),color:colors[p.i]})
+  shots.push({p,power:p.fox?power*foxFireBoost:power,volley,x:p.x+(j-(barrels-1)/2)*16,y:p.y,z:0,vx:0,vy:0,vz:1520*(1+p.animal.stats[3]/100),color:p.i===0?foxSkin.accent:colors[p.i]})
  }
  }}
  updateFruit()
+ updateMeteors(dt)
  for(let b of bots){
  if(b.hp<=0)continue
  b.flash-=dt;b.z=Math.max(300+b.phase*46,b.z-dt*560)
  b.x=b.base+Math.sin(time*.92+b.phase)*(b.k===3&&!b.side?210:78);b.y=b.row+Math.cos(time*1.2+b.phase)*(b.k===3?75:57)
- tailBurn(b,team[0])
+ if(foxSkin.dragon)dragonPulse(b,team[0])
+ if(b.hp>0)tailBurn(b,team[0])
  if(b.hp<=0)continue
  if(b.k===3&&b.z<950)bossAttack(b,dt)
  if(!team.some(p=>p.hp>0))break
@@ -1411,6 +1704,7 @@ function tick(dt){
  if(s.weapon)return flyVolley(s)
  const from={x:s.x,y:s.y,z:s.z}
  s.x+=s.vx*dt;s.y+=s.vy*dt;s.z+=s.vz*dt
+ if(!s.acid&&!s.glass&&hitMeteor(from,s))return false
  if(s.p){
  const b=firstContact(from,s,s.acid?15:11)
  if(b){
@@ -1418,7 +1712,7 @@ function tick(dt){
   damageBot(b,s.p,5_000_000,s.volley,false,1)
   burst(s,'#bbfaff')
  }else if(s.acid){
-  burst(b,'#159aff')
+  burst(b,foxColor('#159aff'))
   for(const target of bots)if(Math.hypot(target.x-b.x,target.y-b.y,target.z-b.z)<=180)kitsuneSpecial(target,s.p)
  }else damageBot(b,s.p,shotDamage(b,s.p)*s.power,s.volley)
  return false}
@@ -1445,7 +1739,7 @@ function clearStage(){
  if(!rexPractice){
   const i=galaxy()
   progress.cleared[i]=Math.max(progress.cleared[i],level%10+1)
-  progress.last=Math.min(level+1,finalLevel)
+  progress.last=furthestStage()
   bank()
   if(level%10!==9)return menu('shop')
  }
@@ -1506,7 +1800,7 @@ function squadFlight(t,zoom,bomb){
  }
 }
 function galaxyFlight(t){
- const jump=fraction((t-1.25)/2),h=hues[galaxy()+1]
+ const jump=fraction((t-1.25)/2),h=galaxyHue(galaxy()+1)
  const color='hsl('+h+',95%,70%)'
  c.save();c.translate(0,-50);c.rotate(-.32);c.scale(1,.5)
  c.globalCompositeOperation='lighter'
@@ -1525,7 +1819,7 @@ function galaxyFlight(t){
  }
  c.save();c.globalAlpha=1-fraction((t-3)/.45)
  squadFlight(t,jump**3);c.restore()
- write(galaxies[galaxy()+1].toUpperCase(),0,-225,'white',34,'center')
+ write(galaxyName(galaxy()+1).toUpperCase(),0,-225,'white',34,'center')
  write('ENTERING GALAXY '+(galaxy()+2),0,-267,'#8bfaff',16,'center')
 }
 function headquarters(t){
@@ -1602,21 +1896,22 @@ function beam([x,y],[tx,ty],color,width){
  c.strokeStyle='#e6fcff';c.lineWidth=width*S*.32;c.stroke()
  c.restore()
 }
-function blueGlow(x,y,r,strength=1){
+function spiritGlow(x,y,r,strength=1){
  c.save()
  c.globalCompositeOperation='lighter'
  c.globalAlpha*=strength
  const glow=c.createRadialGradient(x,y,0,x,y,r)
- glow.addColorStop(0,'#30eaffcc');glow.addColorStop(.24,'#008aff9c')
- glow.addColorStop(.56,'#1645ff60');glow.addColorStop(1,'#361aff00')
+ glow.addColorStop(0,foxColor('#30eaffcc'));glow.addColorStop(.24,foxColor('#008aff9c'))
+ glow.addColorStop(.56,foxColor('#1645ff60'));glow.addColorStop(1,foxColor('#361aff00'))
  c.fillStyle=glow;c.fillRect(x-r,y-r,2*r,2*r)
  c.restore()
 }
 function neonLine(points,width){
  c.save();c.lineJoin='round';c.lineCap='round'
+ c.shadowColor=foxSkin.accent;c.shadowBlur=5
  c.beginPath()
  for(const [x,y] of points)c.lineTo(x,y)
- for(const [size,color] of [[6,'#1852ff55'],[3,'#009dffb0'],[1,'#a3ffff']]){
+ for(const [size,color] of [[6,foxColor('#1852ff55')],[3,foxColor('#009dffb0')],[1,foxColor('#a3ffff')]]){
   c.lineWidth=width*size;c.strokeStyle=color;c.stroke()
  }
  c.restore()
@@ -1636,11 +1931,11 @@ function fluffyTail(point,width,k,t){
  const [x,y]=point(0,0),[tx,ty]=point(1,0)
  const coat=c.createLinearGradient(x,y,tx,ty)
  const violet=k%2!==0,pink=Math.abs(k)===2
- coat.addColorStop(0,'#090b4c')
- coat.addColorStop(.32,'#1923b7')
- coat.addColorStop(.65,violet?'#962bff':pink?'#b037ff':'#005bff')
- coat.addColorStop(.82,violet?'#ce68ff':pink?'#ff3bbd':'#00cfff')
- coat.addColorStop(1,'#edffff')
+ coat.addColorStop(0,foxColor('#090b4c'))
+ coat.addColorStop(.32,foxSkin.tail||foxSkin.mantle||foxSkin.trim||'#1923b7')
+ coat.addColorStop(.65,foxSkin.fur||(violet?'#962bff':pink?'#b037ff':'#005bff'))
+ coat.addColorStop(.82,foxSkin.mantle?foxSkin.trim:violet?foxColor('#ce68ff'):pink?foxColor('#ff3bbd'):foxColor('#00cfff'))
+ coat.addColorStop(1,foxColor('#edffff'))
  const fur=(u,v)=>point(u,v*width)
  function curve(mid,end){
   c.quadraticCurveTo(mid[0],mid[1],end[0],end[1])
@@ -1655,8 +1950,9 @@ function fluffyTail(point,width,k,t){
   }
   curve(fur(.94,side*.76),[tx,ty])
   for(let j=9;j>=0;j--)c.lineTo(...fur(j/10,-side*.04).slice(0,2))
-  c.closePath();c.fillStyle=coat;c.fill()
-  c.fillStyle=side===1?'#09388661':'#8afaff20';c.fill()
+  c.closePath();c.fillStyle=coat
+  c.save();c.shadowColor=foxSkin.accent;c.shadowBlur=9;c.fill();c.restore()
+  c.fillStyle=side===1?foxColor('#09388661'):foxColor('#8afaff20');c.fill()
  }
  // Tapered, overlapping locks with a pale winter coat at each tip.
  for(let j=0;j<26;j++){
@@ -1667,7 +1963,7 @@ function fluffyTail(point,width,k,t){
   c.beginPath();c.moveTo(root[0],root[1])
   curve(fur(u+.12,v-.23),end)
   curve(fur(u+.14,v+.09),root)
-  c.fillStyle=u>.61?'#eeffffa1':j%3?'#88eaff61':'#123f9c60'
+  c.fillStyle=u>.61?foxColor('#eeffffa1'):j%3?foxColor('#88eaff61'):foxColor('#123f9c60')
   c.fill()
  }
  const unit=Math.hypot(tx-x,ty-y)/90
@@ -1679,9 +1975,9 @@ function fluffyTail(point,width,k,t){
  neonLine(ribbon,unit*.82)
  const pulse=(t*.27+k*.13+5)%1
  const [px,py]=fur(pulse,.48*Math.sin(pulse*6-t*.65+k))
- blueGlow(px,py,unit*10,.75*Math.sin(Math.PI*pulse))
- blueGlow(tx,ty,unit*23,.86)
- const tint=k%2?'#ff8ae8':'#bba4ff'
+ spiritGlow(px,py,unit*10,.75*Math.sin(Math.PI*pulse))
+ spiritGlow(tx,ty,unit*23,.86)
+ const tint=k%2?foxColor('#ff8ae8'):foxColor('#bba4ff')
  const [sx,sy]=fur(.76,.6*Math.cos(k))
  kitsuneStar(sx,sy,unit*7,t*1.4+k*4,tint)
  const drift=1.36+.06*Math.sin(t*.6+k)
@@ -1693,16 +1989,16 @@ function fluffyTail(point,width,k,t){
   const ex=tx+(tx-x)*offset+Math.sin(t+k+j)*age*unit*7
   const ey=ty+(ty-y)*offset
   const r=unit*(1-age)*1.65
-  polygon([[ex,ey-2*r],[ex+r,ey],[ex,ey+2*r],[ex-r,ey]],'#91ffff')
+  polygon([[ex,ey-2*r],[ex+r,ey],[ex,ey+2*r],[ex-r,ey]],foxColor('#91ffff'))
  }
 }
-// Blue spirit fire curls around the wing tips and trails the nine tails.
+// Spirit fire curls around the wing tips and trails the nine tails.
 function spiritFire(x,y,r,angle,phase,stretch=1){
  const t=performance.now()*.006+phase
  const curl=3*Math.sin(t),length=14+2*Math.sin(1.8*t)
  c.save();c.translate(x,y);c.rotate(angle);c.scale(r,r*stretch)
- c.shadowColor='#007aff';c.shadowBlur=6
- for(const [size,color] of [[1,'#244bffcf'],[.72,'#00dfff'],[.4,'#efffff']]){
+ c.shadowColor=foxSkin.accent;c.shadowBlur=11
+ for(const [size,color] of [[1,foxColor('#244bffcf')],[.72,foxColor('#00dfff')],[.4,foxColor('#efffff')]]){
   c.save();c.scale(size,size);c.fillStyle=color
   if(size<1)c.shadowBlur=0
   c.beginPath();c.moveTo(0,3)
@@ -1718,7 +2014,7 @@ function spiritFire(x,y,r,angle,phase,stretch=1){
 function jetFlames(x,y,unit,angle,phase,thrust){
  const t=performance.now()*.005+phase
  c.save();c.translate(x,y);c.rotate(angle);c.scale(unit,unit)
- blueGlow(0,-12,32,.77)
+ spiritGlow(0,-12,32,.77)
  for(const side of [-1,1]){
   spiritFire(side*5,0,.82,side*.31,phase+side,1.65+.32*Math.sin(t+side))
  }
@@ -1728,11 +2024,69 @@ function jetFlames(x,y,unit,angle,phase,thrust){
   const dx=Math.sin(i*17+phase+age*3)*(4+age*7)
   const dy=-12-age*(30+12*thrust)
   const w=(1-age)*1.7
-  polygon([[dx,dy-3*w],[dx+w,dy],[dx,dy+w],[dx-w,dy]],i%2?'#1c8bff':'#9effff')
+  polygon([[dx,dy-3*w],[dx+w,dy],[dx,dy+w],[dx-w,dy]],i%2?foxColor('#1c8bff'):foxColor('#9effff'))
  }
  c.restore()
 }
 // Build each craft from rotated solid panels and draw distant faces first.
+// A tapered spine with overlapping armor plates, dorsal spikes and a forked blade.
+function dragonTail(point,t,lash){
+ const bend=lash?Math.sin(Math.PI*fraction((time-lash.start)/.6)):0
+ const path=[]
+ let x=0,y=0
+ for(let i=0;i<=22;i++){
+  const u=i/22
+  const a=.58*Math.sin(6*u-t*.72)+u*.9+u*bend*2.8
+  const width=19-14*u
+  if(i){x+=Math.sin(a)*8;y+=Math.cos(a)*8}
+  const at=(w,d=0)=>point(x+w*Math.cos(a)+d*Math.sin(a),y-w*Math.sin(a)+d*Math.cos(a))
+  path.push({at,width})
+ }
+ for(let i=22;i>0;i--){
+  const {at,width:w}=path[i],prev=path[i-1]
+  const left=prev.at(-prev.width),right=prev.at(prev.width)
+  polygon([left,right,at(w,2),at(-w,2)],foxColor('#101958'))
+  polygon([left,prev.at(0),at(w*.2,3),at(-w,1)],foxSkin.fur||'#286cff')
+  if(i%2===0){
+   polygon([left,at(-w),at(-w*1.9,9)],foxSkin.accent)
+   polygon([left,at(0,4),right,at(0,1)],foxSkin.trim||'#be77ff')
+  }
+ }
+ const tip=path[22].at
+ polygon([tip(-15,-6),tip(0,29),tip(15,-6),tip(0,1)],foxSkin.accent)
+ polygon([tip(-5,2),tip(0,26),tip(5,2)],'#fff')
+ return tip(0,29)
+}
+// One mirrored half of the dragon's head, projected onto the jet or drawn in flight.
+function dragonFace(patch,focused,jaw){
+ const dark=foxColor('#040923'),scale=foxSkin.fur||'#2455e8'
+ const ridge=foxSkin.trim||'#ba66ff',glow=foxSkin.accent
+ // Branching horns and the layered spines along the cheek.
+ patch([[18,-38],[44,-84],[65,-93],[81,-127],[77,-80],[58,-60],[51,-27]],dark)
+ patch([[23,-42],[46,-80],[66,-88],[81,-127],[72,-79],[51,-61],[40,-32]],ridge)
+ patch([[45,-64],[88,-83],[72,-68],[52,-56]],glow)
+ patch([[0,-68],[27,-50],[59,-42],[94,-63],[73,-20],[99,-26],[68,8],[83,7],[41,42],[0,62]],dark)
+ patch([[0,-61],[25,-43],[54,-37],[85,-54],[58,-16],[22,-1],[0,-9]],scale)
+ patch([[41,3],[87,-20],[61,9],[70,9],[34,36]],ridge)
+ patch([[45,13],[75,-10],[53,13]],glow)
+ patch([[0,-83],[15,-45],[0,-19]],ridge)
+ patch([[0,-72],[6,-45],[0,-34]],glow)
+ // Solid glowing eyes beneath a pronounced brow.
+ const brow=focused?-9:-20
+ patch([[8,-15],[62,-37],[47,-2],[29,10],[12,2]],dark)
+ patch([[14,brow+5],[52,-25],[41,-4],[29,2],[18,-2]],glow)
+ patch([[5,brow-10],[66,-43],[54,-29],[12,brow+4]],ridge)
+ patch([[6,brow-7],[60,-39],[15,brow-2]],'#ffffff')
+ // Tapered bridge, flared nostrils and an articulated lower jaw.
+ patch([[0,14],[42,19],[31,66+jaw],[0,79+jaw]],dark)
+ patch([[0,65+jaw],[29,56+jaw],[19,71+jaw],[0,76+jaw]],scale)
+ patch([[0,-21],[14,-5],[23,20],[38,34],[33,50],[0,57]],scale)
+ patch([[0,-14],[8,4],[13,26],[0,35]],ridge)
+ patch([[0,31],[26,22],[38,34],[30,48],[0,52]],foxColor('#1941a9'))
+ patch([[8,39],[14,30],[26,30],[21,39]],dark)
+ patch([[19,49],[31,46],[24,67]],'#fff9e6')
+ patch([[5,52],[14,51],[10,61]],'#fff9e6')
+}
 function model(o,robot=false,scale=1,yaw=0,pitch=.38,roll=0,projectPoint=project){
  let faces=[],co=Math.cos,si=Math.sin
  function vertex([x,y,z]){
@@ -1765,7 +2119,7 @@ function model(o,robot=false,scale=1,yaw=0,pitch=.38,roll=0,projectPoint=project
  ;[[0,1,3,2],[4,5,7,6],[0,4,5,1],[2,6,7,3],[0,2,6,4],[1,3,7,5]].forEach((ids,i)=>face(ids.map(j=>v[j]),[col,'#253254','#98aacc','#10152a','#28335b','#49587b'][i]))
  }
  let accent=robot?enemy[o.k]||enemy[0]:(o.color||colors[o.i])
- const kitsune=localOwner&&!robot&&o.i===0
+ const kitsune=(localOwner||o.preview||o.customJet)&&!robot&&o.i===0
  if(o.pickupParts){
   for(const point of [[-55,1,-34],[55,1,-34],[0,0,68]]){
    const [x,y]=vertex(point)
@@ -1775,13 +2129,21 @@ function model(o,robot=false,scale=1,yaw=0,pitch=.38,roll=0,projectPoint=project
  const skin=!robot&&!kitsune&&o.animal?.design
  if(skin)accent=skin.trim
  if(kitsune){
-  accent='#61d4ff'
+  accent=foxColor('#61d4ff')
   const t=performance.now()*.004
   const [cx,cy,zoom]=vertex([0,0,-20])
-  blueGlow(cx,cy,zoom*scale*(115+7*Math.sin(t)),.82)
+  spiritGlow(cx,cy,zoom*scale*(115+7*Math.sin(t)),.82)
   c.save()
   c.globalAlpha*=.95
-  for(let k=-4;k<=4;k++){
+  if(foxSkin.dragon){
+   const lash=o.preview?null:dragonCasts.find(cast=>cast.key==='f')
+   const [x,y]=dragonTail((u,v)=>vertex([u*.55,6+v*.1,-22-v*.42]),t,lash)
+   if(o.pickupParts){
+    const tip={x:(x-W/2)/S,y:(y-H/2)/S,z:0}
+    o.tips=[tip]
+    o.pickupParts.push([tip.x-o.x,tip.y-o.y,9])
+   }
+  }else for(let k=-4;k<=4;k++){
    const a=k*.31,side=Math.sin(a),back=Math.cos(a)
    function tail(u,w){
     const wave=Math.sin(t+k*.9+u*5)*u*5
@@ -1794,12 +2156,12 @@ function model(o,robot=false,scale=1,yaw=0,pitch=.38,roll=0,projectPoint=project
    if(o.tips)o.tips[k+4]={x:(x-W/2)/f,y:(y-H/2)/f,z}
    const [ax,ay]=tail(.8,0)
    spiritFire(x,y,1.05*f*scale,Math.atan2(y-ay,x-ax)+Math.PI/2,k,1.55+.28*Math.sin(t+k))
-   light(x,y,1.7*f*scale,'#79e4ff')
+   light(x,y,1.7*f*scale,foxColor('#79e4ff'))
    if(o.volley?.until>time){
     const b=o.volley.targets[k+4]
     const end=project(b.x,b.y,b.z)
-    beam([x,y],end,'#087aff',4)
-    light(end[0],end[1],4*S,'#49cdff')
+    beam([x,y],end,foxColor('#087aff'),4)
+    light(end[0],end[1],4*S,foxColor('#49cdff'))
    }
   }
   c.restore()
@@ -1825,16 +2187,16 @@ function model(o,robot=false,scale=1,yaw=0,pitch=.38,roll=0,projectPoint=project
  }else{
  for(let s of [-1,1]){
  let tip=[s*55,1,-34],root=[s*6,-5,33],rear=[s*10,3,-24],ridge=[s*25,-5,-12]
- face([tip,root,ridge],skin?skin.body:kitsune?'#86dfff':'#e5f3ff');face([ridge,root,rear],skin?skin.trim:kitsune?'#092873':'#687eae');face([tip,ridge,rear],accent)
+ face([tip,root,ridge],skin?skin.body:kitsune?foxColor('#86dfff'):'#e5f3ff');face([ridge,root,rear],skin?skin.trim:kitsune?foxColor('#092873'):'#687eae');face([tip,ridge,rear],accent)
  face([[s*17,1,-27],[s*19,-24,-33],[s*21,0,-4]],accent)
  face([[s*18,-2,-26],[s*31,-2,-17],[s*50,0,-32]],'#24364d')
  face([[s*21,-2,-26],[s*31,-2,-20],[s*43,0,-30]],accent)
  face([[s*18,-6,-28],[s*19,-20,-32],[s*21,-6,-12]],'#22354c')
- box(s*15,3,-17,12,12,35,kitsune?'#092467':'#354872');box(s*15,3,-36,9,7,4,accent)
+ box(s*15,3,-17,12,12,35,kitsune?foxColor('#092467'):'#354872');box(s*15,3,-36,9,7,4,accent)
  let nose=[0,0,68],top=[0,-12,-16],base=[s*12,6,-29]
- face([nose,top,base],skin?(s<0?skin.body:skin.trim):kitsune?(s<0?'#83d6ff':'#123b9e'):(s<0?'#efffff':'#899ec9'))
+ face([nose,top,base],skin?(s<0?skin.body:skin.trim):kitsune?(s<0?foxColor('#83d6ff'):foxColor('#123b9e')):(s<0?'#efffff':'#899ec9'))
  face([nose,[0,-15,3],[s*7,-7,-9]],'#164583')
- face([base,top,[0,5,-32]],kitsune?'#081f64':'#354564')
+ face([base,top,[0,5,-32]],kitsune?foxColor('#081f64'):'#354564')
  }}
  faces.sort((a,b)=>b[0]-a[0])
  for(const [,v,col] of faces)polygon(v,col)
@@ -1846,42 +2208,54 @@ function model(o,robot=false,scale=1,yaw=0,pitch=.38,roll=0,projectPoint=project
  if(kitsune){
   for(const s of [-1,1]){
    const patch=(pts,color)=>polygon(pts.map(([x,y,z=-33])=>vertex([s*x,y,z])),color)
+   if(foxSkin.dragon){
+    // Scalloped wing membranes and swept horns distinguish the dragon silhouette.
+    patch([[15,0,22],[65,-16,17],[92,-9,-22],[65,-6,-9],[70,0,-40],[43,0,-23],[27,0,-46]],foxColor('#142b9e'))
+    for(const tip of [[92,-9,-22],[70,0,-40],[27,0,-46]]){
+     patch([[18,-3,21],[65,-16,17],tip,[59,-12,10]],foxSkin.accent)
+    }
+   }
    // Swept feather-like wing armor wraps around a pointed fox mask.
-   patch([[9,-6,27],[38,-9,-5],[63,-6,-39],[35,-4,-28],[18,1,-31]],'#091550')
-   patch([[16,-8,16],[39,-10,-8],[60,-7,-36],[36,-8,-19]],'#bc55ff')
-   patch([[18,-8,13],[40,-10,-12],[57,-7,-32],[36,-9,-16]],'#52edff')
-   patch([[20,-4,-21],[51,-2,-43],[25,3,-35]],'#3777ff')
+   patch([[9,-6,27],[38,-9,-5],[63,-6,-39],[35,-4,-28],[18,1,-31]],foxSkin.mantle||foxColor('#091550'))
+   patch([[16,-8,16],[39,-10,-8],[60,-7,-36],[36,-8,-19]],foxColor('#bc55ff'))
+   patch([[18,-8,13],[40,-10,-12],[57,-7,-32],[36,-9,-16]],foxColor('#52edff'))
+   patch([[20,-4,-21],[51,-2,-43],[25,3,-35]],foxColor('#3777ff'))
    const [fx,fy,f]=vertex([s*55,-7,-33])
    jetFlames(fx,fy,f*scale,s*.53,s,Math.abs(o.bank||0))
    for(let j=0;j<3;j++){
     const [wx,wy,wf]=vertex([s*(35+9*j),-3,-33-3*j])
     spiritFire(wx,wy,wf*scale*.95,s*(2.75-j*.19),s*(j+2),1.4+.45*Math.sin(performance.now()*.008+j))
    }
-   patch([[5,-24],[29,-57],[24,-12],[12,-6]],'#72eeff')
-   patch([[7,-23],[27,-53],[22,-11],[12,-6]],'#111759')
-   patch([[11,-23],[24,-44],[18,-15]],'#ff42c1')
-   patch([[14,-23],[21,-37],[17,-18]],'#ffa1ed')
-   patch([[0,-34],[18,-25],[29,-17],[39,-22],[32,-7],[41,-9],[24,7],[0,17]],'#091349')
-   patch([[0,-34],[13,-25],[24,-22],[16,-12],[0,5]],s<0?'#2545ca':'#142b9e')
-   patch([[0,-30],[7,-23],[0,-13]],'#70faff')
+   if(foxSkin.dragon){
+    dragonFace((pts,col)=>patch(pts.map(([x,y])=>[x*.47,y*.55-9]),col),o.focused,0)
+    spiritGlow(fx,fy,22*f*scale)
+    continue
+   }
+   patch([[5,-24],[29,-57],[24,-12],[12,-6]],foxColor('#72eeff'))
+   patch([[7,-23],[27,-53],[22,-11],[12,-6]],foxColor('#111759'))
+   patch([[11,-23],[24,-44],[18,-15]],foxColor('#ff42c1'))
+   patch([[14,-23],[21,-37],[17,-18]],foxColor('#ffa1ed'))
+   patch([[0,-34],[18,-25],[29,-17],[39,-22],[32,-7],[41,-9],[24,7],[0,17]],foxSkin.mantle||foxColor('#091349'))
+   patch([[0,-34],[13,-25],[24,-22],[16,-12],[0,5]],s<0?foxColor('#2545ca'):foxColor('#142b9e'))
+   patch([[0,-30],[7,-23],[0,-13]],foxColor('#70faff'))
    patch([[0,-28],[3,-23],[0,-18]],'#ffffff')
-   patch([[0,11],[12,-1],[27,-8],[36,-17],[30,-4],[37,-6],[20,7],[0,16]],'#347dff')
-   patch([[0,10],[13,0],[29,-5],[18,4],[0,15]],'#b1faff')
-   patch([[2,-7],[25,-20],[19,-8],[6,-2]],'#030826')
-   c.save();c.shadowBlur=8;c.shadowColor='#00efff'
-   patch([[5,-7],[21,-16],[16,-8],[8,-5]],'#7bffff')
+   patch([[0,11],[12,-1],[27,-8],[36,-17],[30,-4],[37,-6],[20,7],[0,16]],foxColor('#347dff'))
+   patch([[0,10],[13,0],[29,-5],[18,4],[0,15]],foxColor('#b1faff'))
+   patch([[2,-7],[25,-20],[19,-8],[6,-2]],foxColor('#030826'))
+   c.save();c.shadowBlur=8;c.shadowColor=foxColor('#00efff')
+   patch([[5,-7],[21,-16],[16,-8],[8,-5]],foxColor('#7bffff'))
    c.restore()
-   patch([[24,-1],[34,-6],[27,0],[28,4],[20,7]],'#ffcf6d')
-   patch([[0,13],[6,6],[0,5]],'#030821')
+   patch([[24,-1],[34,-6],[27,0],[28,4],[20,7]],foxColor('#ffcf6d'))
+   patch([[0,13],[6,6],[0,5]],foxColor('#030821'))
    const trace=pts=>neonLine(pts.map(([x,y,z=-33])=>vertex([s*x,y,z])),f*scale*.95)
    trace([[8,-24],[29,-57],[23,-22]])
    trace([[27,-12,4],[40,-10,-12],[58,-7,-34]])
    trace([[6,-6],[16,-10],[21,-16]])
    trace([[0,-30],[7,-23],[0,-13]])
-   blueGlow(fx,fy,22*f*scale)
+   spiritGlow(fx,fy,22*f*scale)
   }
   const [gx,gy,gf]=vertex([0,-23,-33])
-  blueGlow(gx,gy,gf*scale*17,.68+.3*Math.sin(performance.now()*.005))
+  spiritGlow(gx,gy,gf*scale*17,.68+.3*Math.sin(performance.now()*.005))
  }
  if(robot&&o.smash)drawSmash(o.smash,vertex([27*o.arm,-2,-13]),vertex([29*o.arm,13,-19]))
  if(robot&&o.rays)for(const r of o.rays){
@@ -1900,7 +2274,8 @@ function model(o,robot=false,scale=1,yaw=0,pitch=.38,roll=0,projectPoint=project
   c.restore()
  }
  if(skin&&!o.mouthLaser)animalPanels(o.animal,vertex)
- if(!robot)for(let s of [-1,1]){
+ // Dragon jets use the wing engines only, keeping the snout clear.
+ if(!robot&&!(kitsune&&foxSkin.dragon))for(let s of [-1,1]){
   const [x,y,f]=vertex([15*s,3,-39])
   const thrust=27+7*Math.sin(performance.now()*.032+s)+Math.abs(o.bank||0)*16+(o.effect>0?38:0)
   const [tx,ty]=vertex([15*s,3,-39-thrust])
@@ -2347,12 +2722,12 @@ function drawBlast(){
  c.globalCompositeOperation='lighter'
  c.globalAlpha=(1-u)**2
  const glow=c.createRadialGradient(x,y,0,x,y,radius)
- glow.addColorStop(0,'#efffff');glow.addColorStop(.25,'#36baff')
- glow.addColorStop(.87,'#1328a0');glow.addColorStop(1,'#008aff00')
+ glow.addColorStop(0,foxColor('#efffff'));glow.addColorStop(.25,foxColor('#36baff'))
+ glow.addColorStop(.87,foxColor('#1328a0'));glow.addColorStop(1,foxColor('#008aff00'))
  c.fillStyle=glow;c.fillRect(0,0,W,H)
  for(const scale of [1,.65,.35]){
   c.beginPath();c.arc(x,y,radius*scale,0,Math.PI*2)
-  c.lineWidth=8*S;c.strokeStyle='#80efff';c.stroke()
+  c.lineWidth=8*S;c.strokeStyle=foxColor('#80efff');c.stroke()
  }
  c.restore()
 }
@@ -2361,36 +2736,36 @@ function foxHalo(age,t){
  if(age<.65){
   const u=age/.65
   c.save();c.globalAlpha*=(1-u)**2
-  c.strokeStyle='#98ffff';c.lineWidth=12*(1-u)
-  c.beginPath();c.arc(0,0,45+290*(1-(1-u)**3),0,Math.PI*2);c.stroke()
+  c.strokeStyle=foxColor('#98ffff');c.lineWidth=12*(1-u)
+  c.beginPath();c.arc(0,0,haloRadius(u),0,Math.PI*2);c.stroke()
   for(let i=0;i<36;i++){
    c.rotate(Math.PI/18)
    const y=-65-u*(210+60*Math.sin(i*13))
-   polygon([[0,y-56],[3,y],[0,y+27],[-3,y]],'#cfffff')
+   polygon([[0,y-56],[3,y],[0,y+27],[-3,y]],foxColor('#cfffff'))
   }
   c.restore()
  }
  const radius=202+3*Math.sin(t)
  const glow=c.createRadialGradient(0,0,radius-32,0,0,radius+32)
- glow.addColorStop(0,'#003cff00')
- glow.addColorStop(.4,'#005aff99')
- glow.addColorStop(.5,'#00eaff')
- glow.addColorStop(.6,'#005aff99')
- glow.addColorStop(1,'#003cff00')
+ glow.addColorStop(0,foxColor('#003cff00'))
+ glow.addColorStop(.4,foxColor('#005aff99'))
+ glow.addColorStop(.5,foxColor('#00eaff'))
+ glow.addColorStop(.6,foxColor('#005aff99'))
+ glow.addColorStop(1,foxColor('#003cff00'))
  c.beginPath();c.arc(0,0,radius,0,Math.PI*2)
  c.lineWidth=64;c.strokeStyle=glow;c.stroke()
- c.lineWidth=5;c.strokeStyle='#00bcff';c.stroke()
- c.lineWidth=2;c.strokeStyle='#ceffff';c.stroke()
+ c.lineWidth=5;c.strokeStyle=foxColor('#00bcff');c.stroke()
+ c.lineWidth=2;c.strokeStyle=foxColor('#ceffff');c.stroke()
  c.rotate(t*.09)
  for(let i=0;i<9;i++){
   c.rotate(Math.PI*2/9)
   c.beginPath();c.arc(0,0,radius-10,-1.85,-1.29)
-  c.strokeStyle='#65edffbb';c.lineWidth=1.5;c.stroke()
+  c.strokeStyle=foxColor('#65edffbb');c.lineWidth=1.5;c.stroke()
   const y=-radius
-  blueGlow(0,y,26,.85)
-  polygon([[0,y-19],[8,y],[0,y+15],[-8,y]],'#177aff')
-  polygon([[0,y-19],[0,y+10],[-8,y]],i%3===0?'#ff9ae9':i%3===1?'#ae84ff':'#aaffff')
-  kitsuneStar(65,y+12,13,t*1.2+i*2.4,i%2?'#ff96e8':'#b99aff')
+  spiritGlow(0,y,26,.85)
+  polygon([[0,y-19],[8,y],[0,y+15],[-8,y]],foxColor('#177aff'))
+  polygon([[0,y-19],[0,y+10],[-8,y]],i%3===0?foxColor('#ff9ae9'):i%3===1?foxColor('#ae84ff'):foxColor('#aaffff'))
+  kitsuneStar(65,y+12,13,t*1.2+i*2.4,i%2?foxColor('#ff96e8'):foxColor('#b99aff'))
   polygon([[0,y-8],[4,y],[0,y+5]],'#fff')
  }
  c.restore()
@@ -2413,52 +2788,17 @@ function drawSpeech(p,x,y,message,age,duration){
  write(message,0,10,'#301060',message.length>18?24:30,'center')
  c.restore()
 }
-// Move the live enemies into the inner ring and show reserves in concentric ranks.
-function drawEncirclement(){
- const age=time-shockStart
- const aim=fraction((age-1.25)/.55)
- for(let i=bots.length-1;i>=0;i--){
-  const b=bots[i],{rank,angle,k}=b
-  const [x,y,f]=project(b.x,b.y,b.z)
-  const radius=Math.hypot(x-W/2,y-H/2)
-  c.save()
-  c.translate(x,y)
-  if(!rank){
-   const scale=(k===3?56:24)*S/(b.r*f)
-   c.save();c.scale(scale,scale);c.translate(-x,-y)
-   if(b.rex)drawRexBoss(b)
-   else model(b,true,b.r/32,0,.15)
-   c.restore()
-  }
-  c.rotate(angle);c.scale(S,S)
-  if(rank){
-   polygon([[-8,0],[7,-6],[4,0],[7,6]],enemy[k])
-   polygon([[-6,0],[5,-2],[5,2]],'#fff')
-  }
-  if(aim>0){
-   c.globalAlpha=aim
-   const muzzle=rank?7:k===3?52:22
-   if(!rank){
-    c.strokeStyle='#ff345da8';c.lineWidth=1.6
-    c.beginPath();c.moveTo(-muzzle,0);c.lineTo(-radius/S+38,0);c.stroke()
-   }
-   c.fillStyle='#ffebc2';c.shadowColor='#ff183b';c.shadowBlur=12*S
-   c.beginPath();c.arc(-muzzle,0,rank?2:5,0,2*Math.PI);c.fill()
-  }
-  c.restore()
- }
-}
 function drawFireFox(p){
  const [cx,cy]=project(p.x,p.y,0)
  const age=time-p.shift,t=time*4,tilt=p.bank*.12
  const scale=.45+.55*Math.min(1,age*5)+.2*Math.sin(Math.min(1,age*3)*Math.PI)
  c.save();c.translate(cx,cy);c.scale(S*scale,S*scale);c.rotate(tilt)
- blueGlow(0,-20,264+10*Math.sin(t),.9)
+ spiritGlow(0,-20,264+10*Math.sin(t),.9)
  foxHalo(age,t)
  function flame(x,y,size,phase){
   c.save();c.translate(x,y);c.scale(size,size)
   const bend=8*Math.sin(t*2+phase)
-  for(const [s,color] of [[1,'#005affbb'],[.68,'#00cfff'],[.35,'#dfffff']]){
+  for(const [s,color] of [[1,foxColor('#005affbb')],[.68,foxColor('#00cfff')],[.35,foxColor('#dfffff')]]){
    c.scale(s,s);c.fillStyle=color;c.beginPath();c.moveTo(0,5)
    c.bezierCurveTo(-22,-2,2,-21,bend,-40)
    c.bezierCurveTo(bend+13,-22,1,-19,11,-22)
@@ -2466,25 +2806,18 @@ function drawFireFox(p){
   }
   c.restore()
  }
- for(let k=-4;k<=4;k++){
+ if(foxSkin.dragon){
+  const [x,y]=dragonTail((u,v)=>[u,38+v],t,dragonCasts.find(cast=>cast.key==='f'))
+  const dx=scale*(x*Math.cos(tilt)-y*Math.sin(tilt)),dy=scale*(x*Math.sin(tilt)+y*Math.cos(tilt))
+  p.tips=[{x:p.x+dx,y:p.y+dy,z:0}]
+  p.pickupParts.push([dx,dy,15*scale])
+ }else for(let k=-4;k<=4;k++){
   const a=k*.51+.06*Math.sin(t+k),length=157+12*Math.cos(t+k)
   function plume(u,w){
    const d=length*u,b=12*u*Math.sin(5*u+t+k)+w*Math.sin(Math.PI*u)**.53
    return [d*Math.sin(a)+b*Math.cos(a),18-d*Math.cos(a)+b*Math.sin(a)]
   }
   fluffyTail(plume,37,k,t)
-  if(shockStart!==null){
-   const power=fraction(time-shockStart-shockCharge)*fraction((shockStart+shockBlast+.8-time)/.8)
-   if(power>0){
-    c.save();c.globalCompositeOperation='lighter';c.globalAlpha=power
-    c.shadowBlur=52*S;c.shadowColor='#00ffff';c.strokeStyle='#fff';c.lineWidth=36
-    c.beginPath()
-    for(let j=0;j<=16;j++)c.lineTo(...plume(j/16,0))
-    c.stroke()
-    blueGlow(...plume(.85,0),330)
-    c.restore()
-   }
-  }
   const [x,y]=plume(1,0)
   const tip={x:p.x+scale*(x*Math.cos(tilt)-y*Math.sin(tilt)),y:p.y+scale*(x*Math.sin(tilt)+y*Math.cos(tilt)),z:0}
   p.tips[k+4]=tip
@@ -2499,60 +2832,87 @@ function drawFireFox(p){
  c.translate(0,3*Math.sin(t))
  for(const side of [-1,1]){
   c.save();c.scale(side,1)
-  polygon([[0,-43],[90,-29],[75,2],[112,28],[77,26],[90,66],[42,54],[0,85]],'#061442')
-  polygon([[24,9],[70,17],[88,64],[74,82],[33,82],[29,66]],'#1545b4')
-  polygon([[31,53],[74,41],[88,64],[74,82],[33,82]],'#081746')
+  if(foxSkin.dragon){
+   const lift=12*Math.sin(t)
+   polygon([[40,1],[124,-67+lift],[190,-51+lift],[151,-15],[165,24],[118,6],[102,55],[52,31]],foxColor('#142b9e'))
+   for(const tip of [[190,-51+lift],[165,24],[102,55]]){
+    polygon([[46,0],[124,-67+lift],tip,[117,-55+lift]],foxSkin.accent)
+   }
+  }
+  polygon([[0,-43],[90,-29],[75,2],[112,28],[77,26],[90,66],[42,54],[0,85]],foxSkin.mantle||foxColor('#061442'))
+  polygon([[24,9],[70,17],[88,64],[74,82],[33,82],[29,66]],foxSkin.mantle||foxColor('#1545b4'))
+  polygon([[31,53],[74,41],[88,64],[74,82],[33,82]],foxColor('#081746'))
   neonLine([[38,56],[64,48],[81,56]],1.5)
   for(let j=0;j<3;j++){
    const x=40+j*16
-   polygon([[x-6,68],[x,61],[x+8,68],[x-3,96]],'#2bcfff')
-   polygon([[x,61],[x+8,68],[x-3,96]],'#eaffff')
+   polygon([[x-6,68],[x,61],[x+8,68],[x-3,96]],foxColor('#2bcfff'))
+   polygon([[x,61],[x+8,68],[x-3,96]],foxColor('#eaffff'))
   }
-  polygon([[0,23],[77,-12],[60,26],[29,37],[38,55],[0,76]],'#48cfff')
-  polygon([[17,-37],[72,-104],[61,-13]],'#08184c')
-  polygon([[30,-40],[65,-89],[53,-24]],'#9950ff')
-  polygon([[38,-41],[60,-76],[51,-32]],'#ff69ce')
-  polygon([[0,-60],[46,-39],[57,-12],[82,-16],[57,13],[71,12],[0,52]],'#102b87')
-  polygon([[0,-60],[46,-39],[58,-12],[28,-33],[0,-13]],'#2065c9')
-  polygon([[14,-8],[56,-29],[44,-9],[79,-15],[36,18],[0,32]],'#061136')
+  polygon([[0,23],[77,-12],[60,26],[29,37],[38,55],[0,76]],foxSkin.mantle||foxColor('#48cfff'))
+  if(foxSkin.dragon){
+   const bite=time-(p.chewStart??-Infinity)
+   const jaw=bite>=0&&bite<.9?10*Math.abs(Math.sin(bite*Math.PI/.3)):0
+   dragonFace(polygon,p.focused,jaw)
+   spiritFire(76,-96,1.25,.35,side,1.5)
+   c.restore()
+   continue
+  }
+  polygon([[17,-37],[72,-104],[61,-13]],foxSkin.mantle||foxColor('#08184c'))
+  polygon([[30,-40],[65,-89],[53,-24]],foxColor('#9950ff'))
+  polygon([[38,-41],[60,-76],[51,-32]],foxColor('#ff69ce'))
+  polygon([[0,-60],[46,-39],[57,-12],[82,-16],[57,13],[71,12],[0,52]],foxSkin.fur||'#102b87')
+  polygon([[0,-60],[46,-39],[58,-12],[28,-33],[0,-13]],foxSkin.trim||'#2065c9')
+  if(foxSkin.mantle){
+   polygon([[0,-58],[38,-39],[20,-41],[31,-24],[0,-37]],foxSkin.fur)
+   polygon([[41,-12],[78,-15],[52,-4],[63,-3],[37,9]],foxSkin.trim)
+  }
+  polygon([[14,-8],[56,-29],[44,-9],[79,-15],[36,18],[0,32]],foxColor('#061136'))
   neonLine([[19,-29],[35,-38],[54,-32]],1.3)
   neonLine([[39,4],[63,-7],[49,6]],1.2)
-  polygon([[0,-49],[14,-32],[0,-13]],'#62ffff')
+  polygon([[0,-49],[14,-32],[0,-13]],foxColor('#62ffff'))
   neonLine([[17,-37],[72,-104],[63,-28]],1.8)
   neonLine([[0,-49],[14,-32],[0,-13]],1.6)
-  blueGlow(25,-7,29,.7)
+  spiritGlow(25,-7,29,.7)
   if(p.focused){
-   polygon([[4,-10],[51,-27],[43,-2],[25,6],[10,3]],'#030923')
-   polygon([[10,-6],[45,-19],[37,-3],[24,2],[14,0]],'#79ffff')
+   polygon([[4,-10],[51,-27],[43,-2],[25,6],[10,3]],foxColor('#030923'))
+   polygon([[10,-6],[45,-19],[37,-3],[24,2],[14,0]],foxColor('#79ffff'))
    neonLine([[7,-12],[43,-27],[54,-27]],2.6)
   }else{
    c.save();c.translate(25,-7);c.scale(side,1)
    const oval=(x,y,rx,ry,color)=>{
     c.fillStyle=color;c.beginPath();c.ellipse(x,y,rx,ry,0,0,Math.PI*2);c.fill()
    }
-   oval(0,0,19,20,'#030923')
+   oval(0,0,19,20,foxColor('#030923'))
    const iris=c.createLinearGradient(0,-14,0,14)
-   iris.addColorStop(0,'#2552e9');iris.addColorStop(.65,'#00ccff');iris.addColorStop(1,'#acffff')
+   iris.addColorStop(0,foxColor('#2552e9'));iris.addColorStop(.65,foxColor('#00ccff'));iris.addColorStop(1,foxColor('#acffff'))
    oval(0,1,16,17,iris)
-   oval(0,-1,12,13,'#060f37')
+   oval(0,-1,12,13,foxColor('#060f37'))
    oval(-5,-7,6,6,'#fff')
-   oval(7,4,3,3,'#caffff')
+   oval(7,4,3,3,foxColor('#caffff'))
    oval(-5,10,1.8,1.8,'#fff')
    c.restore()
   }
-  polygon([[0,-48],[9,-32],[0,-17]],'#081349')
-  polygon([[0,-42],[5,-32],[0,-24]],'#faffff')
+  polygon([[0,-48],[9,-32],[0,-17]],foxColor('#081349'))
+  polygon([[0,-42],[5,-32],[0,-24]],foxColor('#faffff'))
   for(let j=0;j<3;j++)spiritFire(72+j*13,34-j*12,1.35,.6+j*.24,j+side,2.1)
   flame(70,-85,.85,side);flame(83,50,.9,side+3)
   c.restore()
  }
+ if(!foxSkin.dragon)drawFoxMuzzle(p)
+ c.restore()
+ if(p.volley?.until>time)p.volley.targets.forEach((b,i)=>{
+  const tip=p.tips[i]
+  beam(project(tip.x,tip.y,0),project(b.x,b.y,b.z),foxColor('#087aff'),4)
+ })
+}
+function drawFoxMuzzle(p){
  spiritFire(0,-58,1.75,0,0,1.8)
  const biteAge=time-(p.chewStart??-Infinity)
  const chewing=biteAge>=0&&biteAge<.9
  const chew=chewing?Math.sin(biteAge*Math.PI/.3):0
  const puff=chewing ? 0.6*Math.min(1,biteAge/.1,(.9-biteAge)/.1)+.4*chew**2:0
  c.save();c.scale(1+.16*puff,1+.08*puff)
- c.fillStyle='#dcfbff';c.beginPath();c.moveTo(0,11)
+ c.fillStyle=foxColor('#dcfbff');c.beginPath();c.moveTo(0,11)
  c.bezierCurveTo(23,19,42,10,65,-6)
  c.quadraticCurveTo(64,8,54,15);c.lineTo(63,13)
  c.bezierCurveTo(53,37,24,52,0,52)
@@ -2562,7 +2922,7 @@ function drawFireFox(p){
  for(const side of [-1,1]){
   if(chewing){
    c.save();c.scale(side,1);c.translate(40,23);c.scale(puff,puff)
-   c.fillStyle='#dcfbff';c.beginPath();c.moveTo(-16,-11)
+   c.fillStyle=foxColor('#dcfbff');c.beginPath();c.moveTo(-16,-11)
    c.quadraticCurveTo(6,-12,32,-25);c.quadraticCurveTo(33,-14,26,-8)
    c.lineTo(38,-12);c.quadraticCurveTo(37,0,27,5)
    c.lineTo(35,6);c.quadraticCurveTo(30,17,17,18)
@@ -2571,34 +2931,29 @@ function drawFireFox(p){
    c.restore()
   }
   if(p.focused){
-   polygon([[side*26,18],[side*55,9],[side*43,19],[side*47,18],[side*30,27],[side*35,20]],'#1267cf')
+   polygon([[side*26,18],[side*55,9],[side*43,19],[side*47,18],[side*30,27],[side*35,20]],foxColor('#1267cf'))
   }else{
-   c.fillStyle='#ff99c9';c.beginPath();c.ellipse(side*40,18,11+3*puff,5+3*puff,-side*.18,0,Math.PI*2);c.fill()
+   c.fillStyle=foxColor('#ff99c9');c.beginPath();c.ellipse(side*40,18,11+3*puff,5+3*puff,-side*.18,0,Math.PI*2);c.fill()
   }
  }
  c.restore()
  c.fillStyle='#fff';c.beginPath();c.ellipse(0,27,24,15,0,0,Math.PI*2);c.fill()
- c.fillStyle='#091440';c.beginPath();c.moveTo(0,29)
+ c.fillStyle=foxColor('#091440');c.beginPath();c.moveTo(0,29)
  c.bezierCurveTo(-6,28,-14,18,0,18)
  c.bezierCurveTo(14,18,6,28,0,29);c.fill()
- c.fillStyle='#92edff';c.beginPath();c.ellipse(-2,21,3,1.4,0,0,Math.PI*2);c.fill()
- c.strokeStyle='#102455';c.lineWidth=2.4;c.lineCap='round'
+ c.fillStyle=foxColor('#92edff');c.beginPath();c.ellipse(-2,21,3,1.4,0,0,Math.PI*2);c.fill()
+ c.strokeStyle=foxColor('#102455');c.lineWidth=2.4;c.lineCap='round'
  if(chewing){
   c.translate(3*chew,-2*chew**2)
   c.beginPath();c.moveTo(-8,35);c.quadraticCurveTo(0,p.focused?32:42,8,35);c.stroke()
  }else if(p.focused){
   c.beginPath();c.moveTo(-12,38);c.quadraticCurveTo(0,32,12,38);c.stroke()
  }else{
-  c.fillStyle='#ff78a6';c.beginPath();c.moveTo(-6,37)
+  c.fillStyle=foxColor('#ff78a6');c.beginPath();c.moveTo(-6,37)
   c.bezierCurveTo(-7,51,8,51,6,37);c.closePath();c.fill();c.stroke()
-  c.fillStyle='#ffcedd';c.beginPath();c.ellipse(-2,42,1.6,2,0,0,Math.PI*2);c.fill()
+  c.fillStyle=foxColor('#ffcedd');c.beginPath();c.ellipse(-2,42,1.6,2,0,0,Math.PI*2);c.fill()
   c.beginPath();c.moveTo(-12,32);c.bezierCurveTo(-7,40,7,40,12,32);c.stroke()
  }
- c.restore()
- if(p.volley?.until>time)p.volley.targets.forEach((b,i)=>{
-  const tip=p.tips[i]
-  beam(project(tip.x,tip.y,0),project(b.x,b.y,b.z),'#087aff',4)
- })
 }
 function drawMouthLaser(p,px,py){
  const age=time-p.mouthLaser.start
@@ -2623,7 +2978,7 @@ function drawAcidSplash(){
  const radius=Math.min(W,H)*(.09+.56*(1-(1-u)**3))
  c.save();c.translate(x,y)
  c.globalAlpha=.85*(1-u)**1.6
- for(const [scale,color] of [[1,'#064bdf'],[.91,'#119aff'],[.75,'#60eeff']]){
+ for(const [scale,color] of [[1,foxColor('#064bdf')],[.91,foxColor('#119aff')],[.75,foxColor('#60eeff')]]){
   const rim=[]
   for(let i=0;i<160;i++){
    const a=i*Math.PI/80
@@ -2635,7 +2990,7 @@ function drawAcidSplash(){
  for(let j=0;j<44;j++){
   const a=j*2.4,r=radius*(.8+.55*Math.sin(j*17)**2)
   c.save();c.translate(r*Math.cos(a),r*Math.sin(a)+u*u*H*.32);c.rotate(a)
-  c.fillStyle=j%2?'#1f7aff':'#5afaff'
+  c.fillStyle=j%2?foxColor('#1f7aff'):foxColor('#5afaff')
   c.beginPath();c.ellipse(0,0,(12+j%17)*S,(4+j%7)*S,0,0,Math.PI*2);c.fill()
   c.restore()
  }
@@ -2660,11 +3015,132 @@ function drawFruit(f){
    c.beginPath();c.ellipse(f.apple?side*5:0,2,f.apple?12:16,15,side*.2,0,Math.PI*2);c.fill()
   }
   c.fillStyle='#81ed55';c.beginPath();c.ellipse(6,-17,9,4,-.5,0,Math.PI*2);c.fill()
-  write('+5 HP',0,43,'#99ffbc',14,'center')
+  write('+'+fruitHealing+' HP',0,43,'#99ffbc',14,'center')
  }
  c.restore()
 }
+function drawPilots(){
+ for(let p of team)if(p.hp>0){
+ let [x,y,f]=project(p.x,p.y,450)
+ c.strokeStyle=colors[p.i];c.lineWidth=1.5;c.beginPath();c.arc(x,y,15*f,0,7);c.stroke()
+ c.fillStyle=colors[p.i];c.fillRect(x-2,y-2,4,4)
+ let [px,py]=project(p.x,p.y,0)
+ if(Math.hypot(px-x,py-y)<45*S)c.globalAlpha=.52
+ p.pickupParts=[]
+ if(p.fox)drawFireFox(p)
+ else model(p,false,.78,p.bank*.21,.54-(p.lift||0)*.22,p.bank*.58)
+ c.globalAlpha=1
+ if(p.focused)drawSpeech(p,px,py,'its time to lock in',time-p.lockSpeech,2.5)
+ if(p.mouthLaser)drawMouthLaser(p,px,py)
+ }
+}
+// Apply the spiral to the captured objects only. Pilots and HUD stay in screen space.
+function beginPull(speed){
+ const u=fraction((time-holeStart)/pullDuration)
+ const scale=Math.max(.001,1-u*u)
+ c.save()
+ c.translate(W/2,H/2)
+ c.rotate(speed*4*u*u)
+ c.scale(scale,scale)
+ c.translate(-W/2,-H/2)
+}
+function drawBlackHole(){
+ const age=time-holeStart
+ const size=S*Math.sqrt(fraction(age/.35)*fraction((holeDuration-age)/.45))
+ if(!size)return
+ c.save()
+ c.translate(W/2,H/2);c.scale(size,size)
+ const glow=c.createRadialGradient(0,0,55,0,0,205)
+ glow.addColorStop(0,foxColor('#fff0ff'))
+ glow.addColorStop(.16,foxColor('#a460ffcc'))
+ glow.addColorStop(1,foxColor('#37138600'))
+ c.fillStyle=glow;c.fillRect(-205,-205,410,410)
+ c.rotate(-.28);c.scale(1,.51)
+ for(let i=0;i<44;i++){
+  const r=76+i*2.7,a=i*2.4+age*850/r
+  c.strokeStyle=[foxColor('#fff5d9'),foxColor('#ff914f'),foxColor('#ae71ff'),foxColor('#58eaff')][i%4]
+  c.globalAlpha=1-i/48;c.lineWidth=2+i%4
+  c.beginPath();c.arc(0,0,r,a,a+1+i%5*.4);c.stroke()
+ }
+ c.restore()
+ c.save();c.translate(W/2,H/2);c.scale(size,size)
+ c.shadowColor=foxColor('#ffab54');c.shadowBlur=16*size
+ sceneRing(0,0,65,foxColor('#fff4d2'),6)
+ c.fillStyle='#020008';c.beginPath();c.arc(0,0,63,0,Math.PI*2);c.fill()
+ c.restore()
+}
+const fleet=document.createElement('div')
+fleet.id='kitsuneFleet'
+let showPickerOnHome=true
+const skinPicker=document.createElement('dialog')
+skinPicker.id='skinPicker'
+skinPicker.setAttribute('aria-label','Choose a skin for your next stage')
+const skinActions=document.createElement('footer')
+const randomSkin=document.createElement('button'),closePicker=document.createElement('button')
+randomSkin.textContent='Random'
+closePicker.textContent='Done'
+randomSkin.onclick=()=>{nextSkin=null;showSelection();skinPicker.close()}
+closePicker.onclick=()=>skinPicker.close()
+skinActions.append(randomSkin,closePicker)
+skinPicker.append(skinActions)
+document.body.append(skinPicker)
+function openSkinPicker(){
+ if(state!=='home'||skinPicker.open||atlas.open)return
+ showPickerOnHome=false
+ skinPicker.prepend(fleet)
+ showSelection()
+ skinPicker.showModal()
+}
+skinPicker.onclose=()=>{
+ if(!skinPicker.open&&state==='home')$('h1').after(fleet)
+}
+const fleetStatus=document.createElement('b')
+fleetStatus.setAttribute('aria-live','polite')
+fleet.append(fleetStatus)
+const jetPreviews=foxSkins.map(skin=>{
+ const button=document.createElement('button')
+ button.type='button'
+ button.style.setProperty('--accent',skin.accent)
+ const canvas=document.createElement('canvas')
+ canvas.setAttribute('aria-hidden','true')
+ button.append(canvas,skin.name+' '+(skin.dragon?'Dragon':'Kitsune'))
+ button.onclick=()=>{
+  nextSkin=nextSkin===skin?null:skin
+  showSelection()
+ }
+ fleet.append(button)
+ return {button,canvas,ctx:canvas.getContext('2d'),skin}
+})
+function showSelection(){
+ fleetStatus.textContent=nextSkin?'Next stage: '+nextSkin.name+(nextSkin.dragon?' Dragon':' Kitsune'):'Choose a skin for your next stage'
+ for(const item of jetPreviews)item.button.setAttribute('aria-pressed',String(nextSkin===item.skin))
+}
+function drawHomeFleet(t){
+ const screen=c,original=foxSkin
+ try{
+  for(const {canvas,ctx,skin} of jetPreviews){
+   const w=canvas.clientWidth,h=canvas.clientHeight
+   if(!w||!h)continue
+   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+   c=ctx
+   c.clearRect(0,0,w,h)
+   foxSkin=skin
+   const unit=Math.min(w/226,h/253)
+   const y=h*.44+unit*4*Math.sin(t*1.6)
+   const camera=(u,v,z)=>{
+    const f=unit*900/(900+z)
+    return [w/2+u*f,y+v*f,f]
+   }
+   model({x:0,y:0,z:0,i:0,preview:true},false,1,.12*Math.sin(t),.76+.05*Math.sin(t),0,camera)
+  }
+ }finally{
+  c=screen
+  foxSkin=original
+ }
+}
 function draw(t){
+ if(state!=='home'&&skinPicker.open)skinPicker.close()
+ if(state!=='home'&&fleet.isConnected)fleet.remove()
  const flight=state==='play'||state==='pause'
  const driftX=flight?team.reduce((x,p)=>x+p.x,0)/team.length:0
  const driftY=flight?team.reduce((y,p)=>y+p.y,0)/team.length:0
@@ -2686,11 +3162,14 @@ function draw(t){
  if(raceMode()){drawRace();return}
  if(state==='pick')return
  if(state==='home'){
- model({x:W*.21/S,y:H*(localOwner?-.035:.08)/S,z:0,i:0},false,localOwner?2.35:3.6,localOwner?0.22:.65,.6+.08*Math.sin(t),localOwner?-.12:-.38)
- return}
+  if(showPickerOnHome)openSkinPicker()
+  if(!fleet.isConnected){$('h1').after(fleet);showSelection()}
+  return drawHomeFleet(t)
+ }
+ const pulling=flight&&holeStart!==null
+ if(pulling)beginPull(1)
  for(const wreck of wrecks)drawWreck(wreck)
- if(flight&&shockStart!==null)drawEncirclement()
- else for(let b of [...bots].sort((a,b)=>b.z-a.z)){
+ for(let b of [...bots].sort((a,b)=>b.z-a.z)){
  if(b.rex)drawRexBoss(b)
  else model(b,true,b.r/32,.2*Math.sin(t+b.phase),.15)
  let [x,y,f]=project(b.x,b.y,b.z)
@@ -2698,22 +3177,11 @@ function draw(t){
  c.fillStyle='#151830';c.fillRect(x-b.r*f,y-b.r*f*1.6,2*b.r*f,5)
  c.fillStyle=enemy[b.k]||'#ff4774';c.fillRect(x-b.r*f,y-b.r*f*1.6,2*b.r*f*b.hp/b.max,5)}
  }
- for(let p of team)if(p.hp>0){
- let [x,y,f]=project(p.x,p.y,450)
- c.strokeStyle=colors[p.i];c.lineWidth=1.5;c.beginPath();c.arc(x,y,15*f,0,7);c.stroke()
- c.fillStyle=colors[p.i];c.fillRect(x-2,y-2,4,4)
- let [px,py]=project(p.x,p.y,0)
- if(shockStart===null&&Math.hypot(px-x,py-y)<45*S)c.globalAlpha=.52
- p.pickupParts=[]
- if(p.fox)drawFireFox(p)
- else model(p,false,.78,p.bank*.21,.54-(p.lift||0)*.22,p.bank*.58)
- c.globalAlpha=1
- if(shockStart!==null&&p.i===0){
-  const age=time-shockStart
-  drawSpeech(p,px,py,'ok thats it',age,shockCharge)
- }else if(p.focused)drawSpeech(p,px,py,'its time to lock in',time-p.lockSpeech,2.5)
- if(p.mouthLaser)drawMouthLaser(p,px,py)
- }
+ if(flight)drawMeteors()
+ if(pulling){
+  c.restore()
+  beginPull(1.6)
+ }else drawPilots()
  for(let a of [...shots,...sparks]){
  let [x,y,f]=project(a.x,a.y,a.z)
  if(a.life){
@@ -2735,45 +3203,45 @@ function draw(t){
  if(a.weapon==='trident'){
   const [tx,ty]=project(a.target.x,a.target.y,a.target.z)
   c.save();c.translate(x,y);c.rotate(Math.atan2(ty-y,tx-x));c.scale(f,f)
-  polygon([[-88,0],[-28,-5],[-28,5]],'#198aff99')
-  c.shadowBlur=8;c.shadowColor='#13bfff'
-  c.fillStyle='#77eeff';c.fillRect(-35,-2,59,4)
+  polygon([[-88,0],[-28,-5],[-28,5]],foxColor('#198aff99'))
+  c.shadowBlur=8;c.shadowColor=foxColor('#13bfff')
+  c.fillStyle=foxColor('#77eeff');c.fillRect(-35,-2,59,4)
   for(const side of [-1,1]){
-   polygon([[1,0],[10,side*15],[28,side*15],[28,side*11],[13,side*11],[7,0]],'#ffce56')
+   polygon([[1,0],[10,side*15],[28,side*15],[28,side*11],[13,side*11],[7,0]],foxColor('#ffce56'))
   }
   for(const offset of [-13,0,13]){
-   polygon([[21,offset-5],[offset?37:45,offset],[21,offset+5],[24,offset]],'#fff2a8')
+   polygon([[21,offset-5],[offset?37:45,offset],[21,offset+5],[24,offset]],foxColor('#fff2a8'))
   }
-  light(5,0,4,'#eaffff')
+  light(5,0,4,foxColor('#eaffff'))
   c.restore()
   continue
  }
  if(a.weapon==='crystal'){
   c.save();c.translate(x,y);c.scale(f,f)
   c.rotate((1-fraction((time-a.start)/.6))*a.side*.4)
-  light(0,0,17,'#0664ff')
-  polygon([[0,-39],[19,-9],[0,43],[-19,-9]],'#178bff')
-  polygon([[0,-39],[-19,-9],[0,0],[19,-9]],'#b0feff')
-  polygon([[0,0],[19,-9],[0,43]],'#1239d6')
-  polygon([[0,0],[-19,-9],[0,43]],'#48ddff')
+  light(0,0,17,foxColor('#0664ff'))
+  polygon([[0,-39],[19,-9],[0,43],[-19,-9]],foxColor('#178bff'))
+  polygon([[0,-39],[-19,-9],[0,0],[19,-9]],foxColor('#b0feff'))
+  polygon([[0,0],[19,-9],[0,43]],foxColor('#1239d6'))
+  polygon([[0,0],[-19,-9],[0,43]],foxColor('#48ddff'))
   c.restore()
   continue
  }
  if(a.weapon==='missile'){
   const [tx,ty]=project(a.target.x,a.target.y,a.target.z)
   c.save();c.translate(x,y);c.rotate(Math.atan2(ty-y,tx-x));c.scale(f,f)
-  polygon([[-9,-4],[-32,0],[-9,4]],'#27aeff')
-  polygon([[-12,-8],[-2,0],[-12,8]],'#437fff')
-  polygon([[-10,-4],[6,-4],[14,0],[6,4],[-10,4]],'#e8faff')
-  light(-12,0,3,'#70eeff');c.restore()
+  polygon([[-9,-4],[-32,0],[-9,4]],foxColor('#27aeff'))
+  polygon([[-12,-8],[-2,0],[-12,8]],foxColor('#437fff'))
+  polygon([[-10,-4],[6,-4],[14,0],[6,4],[-10,4]],foxColor('#e8faff'))
+  light(-12,0,3,foxColor('#70eeff'));c.restore()
   continue
  }
  if(a.acid){
   for(let j=5;j>0;j--){
    const [u,v,g]=project(a.x+Math.sin(time*16+j)*j*2,a.y+j*3,a.z-j*15)
-   light(u,v,(7-j)*g,'#178aff')
+   light(u,v,(7-j)*g,foxColor('#178aff'))
   }
-  light(x,y,15*f,'#105aff');light(x,y,10*f,'#12cfff');light(x-4*f,y-4*f,4*f,'#dcffff')
+  light(x,y,15*f,foxColor('#105aff'));light(x,y,10*f,foxColor('#12cfff'));light(x-4*f,y-4*f,4*f,foxColor('#dcffff'))
   continue
  }
  if(a.p&&!a.life){
@@ -2785,7 +3253,13 @@ function draw(t){
  if(state==='play'&&!blast)for(const fruit of fruits)drawFruit(fruit)
  if(state==='cinema')return
  if(acidSplash&&state==='play')drawAcidSplash()
+ if(pulling){
+  c.restore()
+  drawBlackHole()
+  drawPilots()
+ }
  if(blast)drawBlast()
+ if(flight&&!pulling&&dragonCasts.length)drawDragonCasts()
  write(rexPractice?'T-REX / BOSS PRACTICE':label().toUpperCase(),16,30,'white',Math.min(16,W/30))
  write((bots.length+queue.length+(doubleBoss&&queue.includes(3)?1:0))+' HOSTILES',16,51,'#a0badf',12)
  for(const b of bots) if(b.k===3){
@@ -2805,12 +3279,23 @@ function draw(t){
   write(name+'  /  '+Math.ceil(remaining),0,34,'white',24,'center')
   c.restore()
  }
- if(localOwner&&team[0]?.hp>0){
-  const p=team[0],items=[['Z',p.fox?'JET FORM':'KITSUNE'],['E','TRIDENTS',p.tridentReady],
-   ['X','MISSILES',p.missileReady],['F','CRYSTALS',p.crystalReady],['C','ACID',p.acidReady]]
-  if(progress.tailLaser)items.push(['Q','NINE TAILS',p.laserReady])
-  items.push(['R','SELF-DESTRUCT'],['G','NEON BLAST'])
-  if(p.fox)items.push(['V',p.focused?'CUTE FACE':'LOCK IN'])
+ const meteorLabel=time<meteorReady?'METEORS':(heldRock?'THROW ':'METEORS ')+(meteorLimit-meteorThrows)+'/'+meteorLimit
+ if(!localOwner&&!foxSkin.dragon&&team[0]?.hp>0)write('T  '+meteorLabel+(time<meteorReady?' '+Math.ceil(meteorReady-time)+'s':''),16,72,'#8ef4ff',12)
+ if((localOwner||foxSkin.dragon)&&team[0]?.hp>0){
+  write(foxSkin.name.toUpperCase()+(foxSkin.dragon?' DRAGON':' KITSUNE'),16,72,foxSkin.accent,12)
+  const p=team[0],items=[['Z',p.fox?'JET FORM':foxSkin.dragon?'DRAGON':'KITSUNE']]
+  if(foxSkin.dragon){
+   for(const [key,name] of Object.entries(dragonPowers)){
+    items.push([key.toUpperCase(),name,key==='g'?holeReady:dragonReady[key]])
+   }
+  }else{
+   items.push(['E','TRIDENTS',p.tridentReady],['X','MISSILES',p.missileReady],
+    ['F','CRYSTALS',p.crystalReady],['C','ACID',p.acidReady])
+   if(progress.tailLaser)items.push(['Q','NINE TAILS',p.laserReady])
+   items.push(['G','BLACK HOLE',holeReady],['T',meteorLabel,meteorReady])
+  }
+  if(localOwner)items.push(['R','SELF-DESTRUCT'])
+  if(p.fox||foxSkin.dragon)items.push(['V',p.focused?'CUTE FACE':'LOCK IN'])
   c.save()
   const scale=Math.min(1,W/600,H/425)
   c.translate(12,H-(count===1&&W>830?10:88))
@@ -2850,9 +3335,7 @@ function frame(ms){
   else tick(step)
   dt-=step
  }
- const blue=state==='play'&&!atlas.open&&shockStart!==null?fraction((time-shockStart-shockBlast+.42)/.42):0
- blueScreen.style.opacity=String(blue)
- if(blue<1)draw(ms/1000)
+ draw(ms/1000)
  requestAnimationFrame(frame)
 }
 let localOwner=false
